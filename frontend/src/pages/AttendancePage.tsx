@@ -36,12 +36,12 @@ export function AttendancePage() {
     try {
       if (action === 'in') {
         await clockIn()
-        setNotice({ kind: 'success', text: 'Clocked in. The time was recorded from the official Zurich time service.' })
+        setNotice({ kind: 'success', text: 'Clocked in. The time was recorded from the external Zurich time service.' })
       } else {
         const shift = current.data.openShift
         if (!shift) return
         await clockOut(shift.id)
-        setNotice({ kind: 'success', text: 'Clocked out. The time was recorded from the official Zurich time service.' })
+        setNotice({ kind: 'success', text: 'Clocked out. The time was recorded from the external Zurich time service.' })
       }
     } catch (error) {
       setNotice({ kind: 'error', text: describeFailure(error) })
@@ -137,7 +137,7 @@ function describeFailure(error: unknown): string {
   switch (error.code) {
     case 'time.provider_unavailable':
     case 'time.provider_invalid_response':
-      return 'The official time service is temporarily unavailable, so nothing was recorded. Please try again in a few seconds.'
+      return 'The external Zurich time service is temporarily unavailable, so nothing was recorded. Please try again in a few seconds.'
     case 'time.inconsistent':
       return 'The time service returned a time that conflicts with your recorded attendance, so nothing was recorded. Please try again.'
     case 'attendance.already_clocked_in':

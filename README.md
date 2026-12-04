@@ -229,7 +229,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests and
 | API start times out connecting to SQL Server (error 258) | Use `127.0.0.1` in the connection string, not `localhost`; check `docker compose ps` shows `healthy` |
 | Login fails for `sa` after changing the password in `.env` | The existing volume keeps the old password; `docker compose down -v` (deletes local data) |
 | Demo accounts do not exist | The seed runs only in Development and only on an empty database; reset with `docker compose down -v` |
-| Clock In shows "The official time service is temporarily unavailable" | TimeAPI.io is unreachable or returned an invalid response. Nothing was recorded; retry. Check outbound HTTPS access to `timeapi.io` |
+| Clock In shows "The external Zurich time service is temporarily unavailable" | TimeAPI.io is unreachable or returned an invalid response. Nothing was recorded; retry. Check outbound HTTPS access to `timeapi.io` |
 | `Port 5173 is already in use` / `address already in use :5080` | Stop the other process; the ports are fixed (`strictPort`) |
 | Tests fail with Docker or Testcontainers errors | Start Docker Desktop; the first run pulls the SQL Server image (about 1.5 GB) |
 | Build fails because files are locked by `Attendance.Api.exe` | Stop the running API before building or testing |
