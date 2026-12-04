@@ -50,11 +50,31 @@ These credentials are intentionally public. They exist only when the API runs in
 | Contoso Zurich AG | `admin@contoso.test` | `anna.meier@contoso.test`, `luca.weber@contoso.test` |
 | Fabrikam Basel AG | `admin@fabrikam.test` | `sofia.brunner@fabrikam.test`, `noah.frei@fabrikam.test` |
 
+## API overview
+
+All mutations require the auth cookie and the `X-XSRF-TOKEN` header (token from `GET /api/auth/antiforgery`). Errors are ProblemDetails with a `code` extension.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET /api/attendance/me/current` | employee | `ClockedIn` / `ClockedOut` with the open shift |
+| `POST /api/attendance/me/clock-in` | employee | No body. Timestamp comes from TimeAPI.io (Europe/Zurich). 201, 409 if already clocked in, 503 if the provider fails (nothing persisted) |
+| `POST /api/attendance/me/shifts/{id}/clock-out` | employee | No body. 200, 404 for a shift that isn't yours, 409 if already closed, 503 on provider failure |
+| `GET /api/attendance/me/shifts?from&to&page&pageSize` | employee | `from`/`to` are Zurich dates applied to the clock-in instant |
+| `GET /api/attendance/shifts?employeeId&from&to&page&pageSize` | admin | Company-wide history |
+| `GET /api/employees?includeInactive&page&pageSize`, `GET /api/employees/{id}` | admin | Own company only; other companies return 404 |
+| `POST /api/employees` | admin | `{firstName, lastName, email, initialPassword}`, always creates a regular employee |
+| `POST /api/employees/{id}/deactivate` | admin | Soft deactivation; 409 while a shift is open or when targeting yourself |
+
+Shift times are returned as UTC (`...Z`) and as Europe/Zurich with the offset (`...+01:00` / `+02:00`). Durations are computed from UTC.
+
 ## Tests
 
 ```bash
 dotnet test Attendance.slnx    # unit + integration tests; Testcontainers starts its own SQL Server (Docker required, no .env needed)
+dotnet test tests/Attendance.UnitTests --filter "Category=LiveProvider" -- xUnit.Explicit=only   # optional: real TimeAPI.io smoke test
 ```
+
+The default run never calls the real provider. Integration tests replace it with a deterministic fake defined in the test project.
 
 ## Troubleshooting
 

@@ -35,7 +35,7 @@ The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglo
 ```bash
 dotnet build Attendance.slnx
 dotnet test Attendance.slnx --filter "Category!=LiveProvider"      # needs Docker (Testcontainers)
-dotnet test tests/Attendance.IntegrationTests --filter "Category=LiveProvider"   # explicit live smoke test
+dotnet test tests/Attendance.UnitTests --filter "Category=LiveProvider" -- xUnit.Explicit=only   # explicit live smoke test (real TimeAPI.io)
 dotnet ef migrations add <Name> -p src/Attendance.Infrastructure -s src/Attendance.Api
 cd frontend && npm install && npm run dev                           # http://localhost:5173
 docker compose up -d sqlserver                                      # needs .env (copy .env.example)

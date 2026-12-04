@@ -38,6 +38,14 @@ Short records of the significant decisions. Each entry is approved by the develo
   - The consistent lock order reduces deadlock risk but **does not guarantee that deadlocks can't happen**.
   - A deadlock victim (SQL error 1205) gets 409 `attendance.concurrent_modification`.
   - It is not retried automatically with the timestamp it already fetched.
+- **Implementation notes (M2).**
+  - `AttendanceStore` and `EmployeeDirectory.DeactivateAsync` open a READ COMMITTED transaction and lock the row with `SELECT … FROM Employees WITH (UPDLOCK, ROWLOCK) WHERE Id = @e AND CompanyId = @c`. They then re-check active state, open shift and chronology before writing.
+  - A read-only pre-check runs before the provider call, so an obvious conflict (already clocked in, shift not found, shift closed) returns quickly without a provider call. The locked re-check remains the authoritative one.
+  - Clock Out relies on the employee lock plus the shift's `rowversion` concurrency token. EF issues `UPDATE … WHERE Id = @id AND RowVersion = @orig`, so the update can't overwrite a concurrent change. This replaces the planned `WHERE ClockOutUtc IS NULL`; under the lock the effect is equivalent.
+  - After a successful deactivation commits, the security stamp is updated. The per-request membership check already rejects the employee even if that step fails.
+  - Tests:
+    - `IntegrationTests/AttendanceTests`: 10 parallel Clock Ins and 10 parallel Clock Outs, all held at a barrier inside the provider call so every request reaches the locked transaction; Clock In racing deactivation.
+    - `EmployeeAdministrationTests`: deactivation with an open shift.
 - **Limitations.**
   - If an employee never clocks out, the open shift blocks deactivation until an audited correction workflow exists (future work).
   - Immediately suspending an account for security reasons is a separate future capability.
@@ -89,6 +97,11 @@ Short records of the significant decisions. Each entry is approved by the develo
   - Clock In must not be earlier than the employee's last Clock Out.
   - A violation returns 503 `time.inconsistent`, and nothing is persisted or adjusted.
   - A retried provider response is not assumed to be newer than the first attempt.
+- **Implementation notes (M2).**
+  - `TimeApiIoTimeSource` (Infrastructure) implements the `IExternalTimeSource` port (Application). Unit tests run it through its real DI registration, with a stub HTTP handler.
+  - The format check requires `yyyy-MM-ddTHH:mm:ss[.fffffff]` followed by `Z` or `±hh:mm`. Values without an offset, and non-ISO values, are rejected before parsing.
+  - The skew warning uses the injected `TimeProvider` for diagnostics only. A unit test proves that a 20-minute skew is logged and the provider value is kept unchanged.
+  - References: `src/Attendance.Infrastructure/Time/`. Tests: `tests/Attendance.UnitTests/Time/TimeApiIoTimeSourceTests.cs`.
 
 ## D5. Provider: TimeAPI.io v1, no fallback
 
@@ -107,6 +120,12 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Limitations.**
   - TimeAPI.io publishes no SLA, rate limits, commercial terms or freshness guarantee.
   - A production deployment needs a contracted provider behind the same `IExternalTimeSource` port.
+- **Implementation notes (M2).**
+  - `Microsoft.Extensions.Http.Resilience`: one retry (200 ms, jittered) and a per-attempt timeout of 2 s. `Retry-After` from the provider is ignored, because the 5 s total bound applies regardless.
+  - The client's own linked `CancellationTokenSource` enforces the total bound and also covers reading the body. Only cancellation by the caller (client disconnect) propagates; every other failure maps to 503.
+  - **Defect found by tests:** after the last attempt times out, Polly throws `TimeoutRejectedException`, which is neither a `TimeoutException` nor an `OperationCanceledException`. The first version let it escape, which would have produced a 500. It now maps to 503 `time.provider_unavailable`.
+  - 503 responses carry `Retry-After: 5`.
+  - Options are validated at startup: HTTPS base URL, positive timeouts, attempt timeout ≤ total timeout ≤ 30 s, at most 3 retries.
 
 ## D6. Architecture: pragmatic Clean Architecture
 

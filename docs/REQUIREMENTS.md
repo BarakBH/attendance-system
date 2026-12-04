@@ -53,8 +53,16 @@ _Filled in as tests are implemented (milestones M1–M3)._
 | Criterion | Tests |
 |---|---|
 | AC2 (atomic provisioning) | `IntegrationTests/EmployeeProvisioningTests` (create, rollback on failed employee insert, duplicate email, concurrent duplicate email) |
-| AC7 | `UnitTests/Domain/WorkShiftTests` (clock-out before clock-in, closed shift not overwritten); DB check constraints — integration tests pending (M2) |
-| AC8 (login/cookies) | `IntegrationTests/AuthenticationTests.Inactive_employee_cannot_log_in`, `Cookie_issued_before_deactivation_is_rejected_immediately`; `UnitTests/Domain/EmployeeTests` |
-| AC10 (CSRF, auth) | `IntegrationTests/AuthenticationTests` (missing token, stale pre-login token, unauthenticated 401, lockout, logout) |
-| Zurich time / DST | `UnitTests/Domain/ZurichTimeTests`, `WorkShiftTests` (overnight, spring-forward, fall-back) |
-| AC1, AC3–AC6, AC9, AC11 | _pending (M2–M3)_ |
+| AC1 (API) | `IntegrationTests/AttendanceTests` (full day with two shifts, status, history newest first, Zurich offset in responses, Zurich-date filter, query validation). UI pending (M3) |
+| AC2 (admin) | `IntegrationTests/EmployeeAdministrationTests` (create with role field ignored, duplicate email, validation, deactivation and revocation, self-deactivation, active-only listing); company history in `TenantIsolationTests` |
+| AC3 | `IntegrationTests/TenantIsolationTests` (another employee's shift → 404 in the same and in another company; admin cross-tenant get, deactivate and history → 404; company history scoped; employee calling admin endpoints → 403) |
+| AC4 | `IntegrationTests/AttendanceTests.Clock_in_persists_exact_provider_timestamp_and_round_trips_as_utc`; `UnitTests/Application/AttendanceServiceTests` (timestamp passed to the store unchanged) |
+| AC5 | `UnitTests/Time/TimeApiIoTimeSourceTests` (validation, 5xx/429 retry, timeouts, stalled body, Age header, caller cancellation); `IntegrationTests/AttendanceTests` (provider failure → 503 with no rows, invalid response on clock-out → shift stays open) |
+| AC6 | `IntegrationTests/AttendanceTests` (duplicate and 10× parallel Clock In); `DatabaseConstraintTests` (raw-SQL second open shift → unique index violation) |
+| AC7 | `UnitTests/Domain/WorkShiftTests`; `IntegrationTests/AttendanceTests` (duplicate, 10× parallel and delayed Clock Out; provider instant before the last clock-out); `DatabaseConstraintTests` (check constraint, composite tenant FK) |
+| AC8 (login/cookies) | `IntegrationTests/AuthenticationTests.Inactive_employee_cannot_log_in`, `Cookie_issued_before_deactivation_is_rejected_immediately`; `EmployeeAdministrationTests` (session rejected after deactivation through the API); `UnitTests/Domain/EmployeeTests` |
+| AC9 | `IntegrationTests/EmployeeAdministrationTests` (409 with an open shift); `AttendanceTests.Clock_in_racing_deactivation_is_rejected_inside_the_transaction` |
+| AC10 (CSRF, auth) | `IntegrationTests/AuthenticationTests`; `AttendanceTests.Clock_in_requires_antiforgery_token_and_authentication` |
+| Zurich time / DST | `UnitTests/Domain/ZurichTimeTests`, `WorkShiftTests`; `IntegrationTests/AttendanceTests.Shift_across_dst_fall_back_keeps_offsets_and_utc_duration` |
+| Live provider | `UnitTests/Time/LiveTimeApiTests` (explicit; excluded from the default run) |
+| AC11 | _pending (M3)_ |

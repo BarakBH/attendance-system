@@ -118,3 +118,15 @@ Plans and their revisions are kept in `.claude/plans/`.
   - A design-time `DbContext` factory with no credentials keeps the EF CLI working without secrets.
   - Port published as `127.0.0.1:14333`.
   - Re-verification on a fresh volume showed that `localhost` resolved to IPv6 `::1` and timed out (sqlcmd confirmed IPv4 works and IPv6 doesn't). The documented connection string now uses `127.0.0.1`.
+
+## 7. M2 core backend (2026-12-04)
+
+- **Claude's contribution:**
+  - Wrote the TimeAPI.io client: strict validation, bounded retry and timeouts, no fallback.
+  - Wrote the locked Clock In / Clock Out store, the attendance queries, employee administration, endpoints and the 503 mapping.
+  - Added a fake time source in the test project only, plus unit, integration and live tests.
+- **Issues found by the tests and corrected:**
+  - **Timeout produced a 500.** A unit test showed that when every attempt timed out, Polly's `TimeoutRejectedException` escaped the client and the API would have returned 500 instead of 503. The client now catches it explicitly (DECISIONS D5).
+  - **Untranslatable queries.** Integration tests showed 500s on the employee get, create and deactivate endpoints. `Where` and `OrderBy` were applied to a DTO built through its constructor, which EF Core cannot translate. The code now filters on the entity and projects last.
+  - **Lock test that never contended.** Without coordination, the read-only pre-check would have rejected most parallel requests before they reached the lock. The parallel tests therefore hold every request at a barrier inside the fake provider call, so all 10 contend for the employee lock.
+- **Verification:** see the M2 checkpoint report (unit, integration, repeated concurrency runs, live provider test, live end-to-end clock in and out via curl).
