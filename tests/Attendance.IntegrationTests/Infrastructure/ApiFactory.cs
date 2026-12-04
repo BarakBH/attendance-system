@@ -1,0 +1,53 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
+using Testcontainers.MsSql;
+
+namespace Attendance.IntegrationTests.Infrastructure;
+
+/// <summary>
+/// Hosts the real API against a disposable SQL Server 2022 container. Runs in the "Testing" environment:
+/// no demo seed, production cookie policy (Secure=Always; tests use an https base address).
+/// </summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    private readonly MsSqlContainer _sql = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+
+    public string ConnectionString { get; private set; } = string.Empty;
+
+    public async ValueTask InitializeAsync()
+    {
+        await _sql.StartAsync();
+        ConnectionString = new SqlConnectionStringBuilder(_sql.GetConnectionString()) { InitialCatalog = "AttendanceTests" }.ConnectionString;
+        _ = Server; // Starts the host, which applies migrations.
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.UseSetting("ConnectionStrings:Attendance", ConnectionString);
+        builder.UseSetting("Database:MigrateOnStartup", "true");
+        builder.UseSetting("Seed:Enabled", "false");
+        builder.UseSetting("RateLimiting:LoginPermitsPerMinute", "100000");
+    }
+
+    public ApiClient CreateApiClient() =>
+        new(CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = true,
+        }));
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        await _sql.DisposeAsync();
+    }
+}
+
+[CollectionDefinition(Name)]
+public sealed class ApiFixtureDefinition : ICollectionFixture<ApiFactory>
+{
+    public const string Name = "api";
+}

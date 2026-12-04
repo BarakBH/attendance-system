@@ -57,6 +57,15 @@ Short records of the significant decisions. Each entry is approved by the develo
   2. Security stamp validation (5 min interval) stays on. The stamp is updated on deactivation and on password change.
 
   Login also rejects inactive employees, with the same generic 401 as a bad password.
+- **Implementation notes (M1).**
+  - `GET /api/auth/antiforgery` returns the request token in the JSON body, and the SPA keeps it in memory. Both the antiforgery cookie and the auth cookie are HttpOnly; neither is readable from script. This replaces the readable `XSRF-TOKEN` cookie proposed in plan Revision 1, and it means script never needs cookie access.
+  - A cookie for a missing or inactive employee is cleared, and the request continues as **anonymous**. Protected endpoints then return 401. A browser holding a stale cookie can still reach the login endpoint.
+  - **Development-only cookie relaxation.**
+    - The antiforgery system refuses `SecurePolicy=Always` over plain HTTP, and local development runs over HTTP through the Vite proxy.
+    - `Security:AllowInsecureDevelopmentCookies=true` (set only in `appsettings.Development.json`) switches both cookies to `SameAsRequest`.
+    - The API **refuses to start** if the flag is set in any other environment.
+    - The integration tests run in the `Testing` environment over HTTPS, so they exercise the production policy (`Secure=Always`).
+  - References: `src/Attendance.Api/Program.cs`, `Security/CurrentEmployeeMiddleware.cs`, `Security/AntiforgeryValidationFilter.cs`. Tests: `tests/Attendance.IntegrationTests/AuthenticationTests.cs`.
 - **Why not JWT.** The browser would have to keep a token readable by JavaScript, revocation would need refresh tokens or a denylist, and the extra code buys nothing here.
 - **Production requirement.** Data Protection keys must be persistent and shared across all instances.
 
@@ -106,6 +115,12 @@ Short records of the significant decisions. Each entry is approved by the develo
   - **MediatR:** commercially licensed since v13, and the indirection isn't worth it for about 8 use cases.
   - **Generic repository / unit-of-work:** `DbContext` already plays that role.
 - **Narrow store interface.** One intention-revealing interface hides the SQL Server specifics (lock hints, conditional updates, constraint-violation translation) from the Application layer. It is covered by real SQL Server integration tests.
+- **Package versions (M1).**
+  - Target .NET 10 LTS, not .NET 11, even though 11.0 packages are available.
+  - Microsoft packages were first pinned to 10.0.10 to match the installed runtime. NuGet audit, with warnings treated as errors, then blocked the build on known-vulnerable transitive packages: `Microsoft.OpenApi` 2.0.0 and `System.Security.Cryptography.Pkcs` 9.0.4, which come in through `Microsoft.Data.SqlClient`.
+  - Moving to the latest 10.0 patch (10.0.15) fixed both. No warnings were suppressed.
+  - Versions are managed centrally in `Directory.Packages.props`.
+  - Tests use xUnit v3 (3.2.x) and Testcontainers 4.14.
 
 ## D7. Admins create regular employees only
 
@@ -129,3 +144,8 @@ Short records of the significant decisions. Each entry is approved by the develo
 
 - **Development and Compose.** Migrations apply at startup only when `Database:MigrateOnStartup=true`. The demo seed (two companies) runs only in Development with `Seed:Enabled=true`.
 - **Production.** Generate an idempotent script with `dotnet ef migrations script --idempotent`, review it, and apply it.
+- **Local configuration.**
+  - No credential-bearing connection string is committed. The API reads `ConnectionStrings:Attendance` from user-secrets or the `ConnectionStrings__Attendance` environment variable.
+  - The Compose SA password comes from a git-ignored `.env`, with a labelled placeholder in `.env.example`.
+  - SQL Server is published on `127.0.0.1` only.
+  - The demo-account password is intentionally public. It applies only to the Development seed.

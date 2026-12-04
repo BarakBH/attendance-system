@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Attendance.Api/Attendance.Api.csproj" />
+    <Project Path="src/Attendance.Application/Attendance.Application.csproj" />
+    <Project Path="src/Attendance.Domain/Attendance.Domain.csproj" />
+    <Project Path="src/Attendance.Infrastructure/Attendance.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Attendance.IntegrationTests/Attendance.IntegrationTests.csproj" />
+    <Project Path="tests/Attendance.UnitTests/Attendance.UnitTests.csproj" />
+  </Folder>
+</Solution>

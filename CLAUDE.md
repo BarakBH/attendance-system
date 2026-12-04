@@ -38,8 +38,10 @@ dotnet test Attendance.slnx --filter "Category!=LiveProvider"      # needs Docke
 dotnet test tests/Attendance.IntegrationTests --filter "Category=LiveProvider"   # explicit live smoke test
 dotnet ef migrations add <Name> -p src/Attendance.Infrastructure -s src/Attendance.Api
 cd frontend && npm install && npm run dev                           # http://localhost:5173
-docker compose up -d sqlserver
+docker compose up -d sqlserver                                      # needs .env (copy .env.example)
 ```
+
+The local connection string lives in user-secrets (`ConnectionStrings:Attendance`) or the `ConnectionStrings__Attendance` environment variable. Never put it in a committed file.
 
 ## Security
 

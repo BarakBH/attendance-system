@@ -1,0 +1,24 @@
+# Local development infrastructure.
+# The SA password is read from .env (git-ignored); copy .env.example to .env first. See README.
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: attendance-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is not set - copy .env.example to .env}"
+      MSSQL_PID: "Developer"
+    ports:
+      # Published on the loopback interface only; not reachable from other machines.
+      - "127.0.0.1:14333:1433"
+    volumes:
+      - attendance-sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  attendance-sqldata:

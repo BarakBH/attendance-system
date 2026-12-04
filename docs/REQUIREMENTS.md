@@ -52,4 +52,9 @@ _Filled in as tests are implemented (milestones M1–M3)._
 
 | Criterion | Tests |
 |---|---|
-| AC1–AC11 | _pending_ |
+| AC2 (atomic provisioning) | `IntegrationTests/EmployeeProvisioningTests` (create, rollback on failed employee insert, duplicate email, concurrent duplicate email) |
+| AC7 | `UnitTests/Domain/WorkShiftTests` (clock-out before clock-in, closed shift not overwritten); DB check constraints — integration tests pending (M2) |
+| AC8 (login/cookies) | `IntegrationTests/AuthenticationTests.Inactive_employee_cannot_log_in`, `Cookie_issued_before_deactivation_is_rejected_immediately`; `UnitTests/Domain/EmployeeTests` |
+| AC10 (CSRF, auth) | `IntegrationTests/AuthenticationTests` (missing token, stale pre-login token, unauthenticated 401, lockout, logout) |
+| Zurich time / DST | `UnitTests/Domain/ZurichTimeTests`, `WorkShiftTests` (overnight, spring-forward, fall-back) |
+| AC1, AC3–AC6, AC9, AC11 | _pending (M2–M3)_ |

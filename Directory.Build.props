@@ -1,0 +1,13 @@
+﻿<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    <!-- CA1515: types in apps/tests need not be internal; CA1848/CA1873: LoggerMessage source generators not required for this scope; CA1707: test method names use underscores; CA1000: static factories on Result<T> are intentional. -->
+    <NoWarn>$(NoWarn);CA1515;CA1848;CA1873;CA1707;CA1062;CA1716;CA1000</NoWarn>
+  </PropertyGroup>
+</Project>

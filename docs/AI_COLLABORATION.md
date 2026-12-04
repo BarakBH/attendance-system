@@ -91,3 +91,30 @@ Plans and their revisions are kept in `.claude/plans/`.
 - **Verification:**
   - Searching all files for credentials and personal data found nothing.
   - The superseded statements that remain exist only in the preserved Revision 1 of the plan.
+
+## 6. M1 walking skeleton
+
+- **Claude's contribution:**
+  - Scaffolded the solution: 4 projects plus 2 test projects, central package management.
+  - Wrote the domain model and its invariants, the EF Core schema and initial migration, Identity cookie authentication, antiforgery protection, per-request lookup of the employee's membership from the database, atomic employee provisioning, the development seed, and a minimal React login page.
+- **Issues found and corrected during implementation:**
+  - **Vulnerable dependencies.**
+    - NuGet audit (warnings treated as errors) found vulnerable packages pulled in by the 10.0.10 Microsoft packages.
+    - Claude upgraded to the 10.0.15 patch instead of suppressing the warnings.
+    - Recorded in DECISIONS D6.
+  - **Plain-HTTP cookie conflict.**
+    - The first end-to-end HTTP check returned 500 on login: the antiforgery system rejects `SecurePolicy=Always` on plain-HTTP requests.
+    - Claude resolved it with an explicit Development-only flag that the API refuses in any other environment. The production policy is unchanged and is exercised by the HTTPS-based integration tests.
+    - Recorded in DECISIONS D3.
+  - **Empty migration script.** The first migration script was empty: `--no-build` used a stale build. After a rebuild, Claude reviewed the generated SQL against the plan: composite FK, filtered unique index, check constraints, rowversion, `datetime2(7)`, and the unique normalized-email index.
+- **Verification:** See the M1 checkpoint report: unit tests, Testcontainers integration tests, curl checks against the API, and a real Chrome session through the Vite proxy.
+- **Architecture review feedback (M1 checkpoint):**
+  - Move the SQL Server password and the connection string out of committed configuration.
+  - Provide a `.env.example`.
+  - Bind the SQL Server port to localhost.
+- **Claude's contribution:**
+  - Compose now reads `MSSQL_SA_PASSWORD` from a git-ignored `.env` and fails fast if it is unset.
+  - The API reads its connection string from user-secrets or an environment variable.
+  - A design-time `DbContext` factory with no credentials keeps the EF CLI working without secrets.
+  - Port published as `127.0.0.1:14333`.
+  - Re-verification on a fresh volume showed that `localhost` resolved to IPv6 `::1` and timed out (sqlcmd confirmed IPv4 works and IPv6 doesn't). The documented connection string now uses `127.0.0.1`.
