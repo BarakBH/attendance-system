@@ -1,7 +1,24 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { ApiError, getProfile, login, logout, type Profile } from './api'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { ApiError, getProfile, login, logout, setUnauthorizedHandler, type Profile } from './api'
+import { Alert, Spinner } from './components'
+import { fullName } from './format'
+import { AttendancePage } from './pages/AttendancePage'
+import { CompanyAttendancePage } from './pages/CompanyAttendancePage'
+import { EmployeesPage } from './pages/EmployeesPage'
 
-type Session = { status: 'loading' } | { status: 'anonymous' } | { status: 'authenticated'; profile: Profile }
+type Session =
+  | { status: 'loading' }
+  | { status: 'anonymous'; reason?: string }
+  | { status: 'authenticated'; profile: Profile }
+
+type View = 'attendance' | 'employees' | 'company-attendance'
+
+const adminViews: View[] = ['employees', 'company-attendance']
+
+function viewFromHash(): View {
+  const value = window.location.hash.replace(/^#\/?/, '')
+  return value === 'employees' || value === 'company-attendance' ? value : 'attendance'
+}
 
 export default function App() {
   const [session, setSession] = useState<Session>({ status: 'loading' })
@@ -12,41 +29,99 @@ export default function App() {
       .catch(() => setSession({ status: 'anonymous' }))
   }, [])
 
+  // Any 401 from an authenticated call (expired session, deactivation, sign-out elsewhere) returns to sign-in.
+  useEffect(() => {
+    setUnauthorizedHandler(() => setSession({ status: 'anonymous', reason: 'Your session has ended. Please sign in again.' }))
+    return () => setUnauthorizedHandler(null)
+  }, [])
+
   if (session.status === 'loading') {
-    return <main className="page"><p className="muted">Loading…</p></main>
+    return (
+      <main className="page narrow">
+        <Spinner />
+      </main>
+    )
   }
 
   if (session.status === 'anonymous') {
-    return <LoginPage onLoggedIn={(profile) => setSession({ status: 'authenticated', profile })} />
+    return <LoginPage reason={session.reason} onLoggedIn={(profile) => setSession({ status: 'authenticated', profile })} />
   }
 
+  return <Shell profile={session.profile} onSignedOut={() => setSession({ status: 'anonymous' })} />
+}
+
+function Shell({ profile, onSignedOut }: { profile: Profile; onSignedOut: () => void }) {
+  const isAdmin = profile.role === 'CompanyAdmin'
+  const [view, setView] = useState<View>(viewFromHash)
+  const [signingOut, setSigningOut] = useState(false)
+
+  useEffect(() => {
+    const onHash = () => setView(viewFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const effectiveView: View = !isAdmin && adminViews.includes(view) ? 'attendance' : view
+
+  const signOut = useCallback(async () => {
+    setSigningOut(true)
+    await logout().catch(() => undefined)
+    window.location.hash = ''
+    onSignedOut()
+  }, [onSignedOut])
+
+  const navItems: { view: View; label: string }[] = [
+    { view: 'attendance', label: 'My attendance' },
+    ...(isAdmin
+      ? ([
+          { view: 'employees', label: 'Employees' },
+          { view: 'company-attendance', label: 'Company attendance' },
+        ] as const)
+      : []),
+  ]
+
   return (
-    <main className="page">
-      <header className="topbar">
-        <div>
-          <strong>{session.profile.companyName}</strong>
-          <span className="muted"> · {session.profile.firstName} {session.profile.lastName} ({session.profile.role === 'CompanyAdmin' ? 'Administrator' : 'Employee'})</span>
+    <>
+      <header className="appbar">
+        <div className="appbar-inner">
+          <div className="brand">
+            <span className="logo" aria-hidden="true">
+              ◷
+            </span>
+            <div>
+              <strong>{profile.companyName}</strong>
+              <span className="muted brand-sub">Attendance</span>
+            </div>
+          </div>
+          <nav className="tabs" aria-label="Main">
+            {navItems.map((item) => (
+              <a key={item.view} href={`#/${item.view}`} className={effectiveView === item.view ? 'active' : undefined} aria-current={effectiveView === item.view ? 'page' : undefined}>
+                {item.label}
+              </a>
+            ))}
+          </nav>
+          <div className="user">
+            <div className="user-text">
+              <span>{fullName(profile)}</span>
+              <span className="muted">{isAdmin ? 'Administrator' : 'Employee'}</span>
+            </div>
+            <button type="button" className="secondary small" disabled={signingOut} onClick={signOut}>
+              {signingOut ? 'Signing out…' : 'Sign out'}
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          className="secondary"
-          onClick={async () => {
-            await logout().catch(() => undefined)
-            setSession({ status: 'anonymous' })
-          }}
-        >
-          Sign out
-        </button>
       </header>
-      <section className="card">
-        <h2>Signed in</h2>
-        <p className="muted">Attendance features are added in the next milestone.</p>
-      </section>
-    </main>
+      <main className="page">
+        {effectiveView === 'attendance' && <AttendancePage />}
+        {effectiveView === 'employees' && <EmployeesPage currentEmployeeId={profile.employeeId} />}
+        {effectiveView === 'company-attendance' && <CompanyAttendancePage />}
+      </main>
+      <footer className="footer muted">All times are shown in Europe/Zurich with their UTC offset.</footer>
+    </>
   )
 }
 
-function LoginPage({ onLoggedIn }: { onLoggedIn: (profile: Profile) => void }) {
+function LoginPage({ onLoggedIn, reason }: { onLoggedIn: (profile: Profile) => void; reason?: string }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
@@ -59,7 +134,8 @@ function LoginPage({ onLoggedIn }: { onLoggedIn: (profile: Profile) => void }) {
     try {
       onLoggedIn(await login(email, password))
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Sign-in failed.')
+      if (e instanceof ApiError && e.status === 429) setError('Too many sign-in attempts. Please wait a minute and try again.')
+      else setError(e instanceof ApiError ? e.message : 'Sign-in failed.')
     } finally {
       setPending(false)
     }
@@ -67,8 +143,15 @@ function LoginPage({ onLoggedIn }: { onLoggedIn: (profile: Profile) => void }) {
 
   return (
     <main className="page narrow">
-      <form className="card" onSubmit={handleSubmit}>
-        <h1>Attendance</h1>
+      <form className="card login" onSubmit={handleSubmit}>
+        <div className="brand">
+          <span className="logo" aria-hidden="true">
+            ◷
+          </span>
+          <h1>Attendance</h1>
+        </div>
+        <p className="muted">Sign in with your company account.</p>
+        {reason && !error && <Alert kind="info">{reason}</Alert>}
         <label>
           Email
           <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -77,8 +160,10 @@ function LoginPage({ onLoggedIn }: { onLoggedIn: (profile: Profile) => void }) {
           Password
           <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
-        {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={pending}>{pending ? 'Signing in…' : 'Sign in'}</button>
+        {error && <Alert kind="error">{error}</Alert>}
+        <button type="submit" disabled={pending}>
+          {pending ? 'Signing in…' : 'Sign in'}
+        </button>
       </form>
     </main>
   )
