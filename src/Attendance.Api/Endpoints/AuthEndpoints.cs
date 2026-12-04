@@ -66,7 +66,14 @@ internal static class AuthEndpoints
 
         var membership = await accounts.FindActiveEmployeeAsync(verification.Value.Id, cancellationToken);
         var profile = membership is null ? null : await accounts.GetProfileAsync(membership.EmployeeId, membership.CompanyId, cancellationToken);
-        return profile is null ? AccountService.InvalidCredentials.ToProblem() : TypedResults.Ok(profile);
+        if (profile is null)
+        {
+            // Deactivated between verification and sign-in: do not leave an authentication cookie behind.
+            await signInManager.SignOutAsync();
+            return AccountService.InvalidCredentials.ToProblem();
+        }
+
+        return TypedResults.Ok(profile);
     }
 
     private static async Task<NoContent> Logout(SignInManager<ApplicationUser> signInManager)

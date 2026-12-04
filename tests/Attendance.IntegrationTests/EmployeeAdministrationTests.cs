@@ -103,6 +103,49 @@ public sealed class EmployeeAdministrationTests(ApiFactory factory) : ApiTestBas
         Assert.Contains(everyone.GetProperty("items").EnumerateArray(), e => e.GetProperty("id").GetGuid() == employee.Id);
     }
 
+    [Theory]
+    [InlineData("/api/attendance/shifts?employeeId=abc")]       // review finding: binding failure (was 500)
+    [InlineData("/api/employees?page=2147483647&pageSize=100")] // review finding: offset overflow (was 500)
+    public async Task Malformed_administrator_queries_return_validation_problem(string url)
+    {
+        var company = await Factory.CreateCompanyAsync();
+        var (admin, _) = await SignInNewAsync(company, EmployeeRole.CompanyAdmin);
+
+        using var response = await admin.GetAsync(url);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "request.invalid");
+    }
+
+    [Fact]
+    public async Task Malformed_json_body_returns_validation_problem()
+    {
+        var company = await Factory.CreateCompanyAsync();
+        var (admin, _) = await SignInNewAsync(company, EmployeeRole.CompanyAdmin);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/employees")
+        {
+            Content = new StringContent("{ not json", System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("X-XSRF-TOKEN", admin.AntiforgeryToken);
+
+        using var response = await admin.Http.SendAsync(request);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "request.invalid");
+    }
+
+    [Fact]
+    public async Task Api_responses_are_not_cacheable_and_carry_security_headers()
+    {
+        var company = await Factory.CreateCompanyAsync();
+        var (admin, _) = await SignInNewAsync(company, EmployeeRole.CompanyAdmin);
+
+        using var response = await admin.GetAsync("/api/employees");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore, "Cache-Control: no-store expected");
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+    }
+
     [Fact]
     public async Task Administrator_cannot_deactivate_themselves()
     {

@@ -30,7 +30,21 @@ if (!builder.Environment.IsDevelopment())
 
 builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = context =>
-        context.ProblemDetails.Extensions["traceId"] = Activity.Current?.TraceId.ToString() ?? context.HttpContext.TraceIdentifier);
+    {
+        context.ProblemDetails.Extensions["traceId"] = Activity.Current?.TraceId.ToString() ?? context.HttpContext.TraceIdentifier;
+
+        // Framework-level request errors (unparseable route/query values, malformed JSON bodies) get the same
+        // stable code as application validation errors, with a generic detail that leaks no internals.
+        if (context.Exception is BadHttpRequestException)
+        {
+            context.ProblemDetails.Detail = "The request is malformed or contains an invalid value.";
+        }
+
+        if (context.ProblemDetails.Status == StatusCodes.Status400BadRequest && !context.ProblemDetails.Extensions.ContainsKey("code"))
+        {
+            context.ProblemDetails.Extensions["code"] = "request.invalid";
+        }
+    });
 
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -101,8 +115,27 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-app.UseExceptionHandler();
+// BadHttpRequestException (binding/parsing failures) is a client error, not a 500.
+app.UseExceptionHandler(new ExceptionHandlerOptions
+{
+    StatusCodeSelector = exception => exception is BadHttpRequestException bad ? bad.StatusCode : StatusCodes.Status500InternalServerError,
+});
 app.UseStatusCodePages();
+
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers.XContentTypeOptions = "nosniff";
+    headers.XFrameOptions = "DENY";
+    headers["Referrer-Policy"] = "no-referrer";
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        // Responses contain personal and attendance data: never store them in browser or proxy caches.
+        headers.CacheControl = "no-store";
+    }
+
+    await next(context);
+});
 
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
 {

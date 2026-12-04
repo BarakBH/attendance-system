@@ -50,6 +50,13 @@ public sealed record HistoryQuery(DateOnly? From, DateOnly? To, int Page, int Pa
     public const int DefaultPageSize = 20;
     public const int MaxPageSize = 100;
 
+    /// <summary>Upper bound that keeps the row offset ((page - 1) * pageSize) far from integer overflow.</summary>
+    public const int MaxPage = 100_000;
+
+    /// <summary>Plausible date bounds; prevents DateTime overflow at the calendar extremes.</summary>
+    public static readonly DateOnly MinDate = new(2000, 1, 1);
+    public static readonly DateOnly MaxDate = new(2100, 12, 31);
+
     public (DateTime? StartUtc, DateTime? EndUtcExclusive) UtcBounds()
     {
         DateTime? start = From is { } f ? ZurichTime.DateRangeToUtc(f, f).StartUtc : null;
@@ -69,6 +76,16 @@ public sealed record HistoryQuery(DateOnly? From, DateOnly? To, int Page, int Pa
         if (size is < 1 or > MaxPageSize)
         {
             return Invalid($"pageSize must be between 1 and {MaxPageSize}.");
+        }
+
+        if (p > MaxPage)
+        {
+            return Invalid($"page must not exceed {MaxPage}.");
+        }
+
+        if (from is { } f0 && (f0 < MinDate || f0 > MaxDate) || to is { } t0 && (t0 < MinDate || t0 > MaxDate))
+        {
+            return Invalid($"Dates must be between {MinDate:yyyy-MM-dd} and {MaxDate:yyyy-MM-dd}.");
         }
 
         if (from is { } f && to is { } t && t < f)

@@ -28,9 +28,9 @@ internal static class EmployeeEndpoints
     {
         var p = page ?? 1;
         var size = pageSize ?? HistoryQuery.DefaultPageSize;
-        if (p < 1 || size is < 1 or > HistoryQuery.MaxPageSize)
+        if (p is < 1 or > HistoryQuery.MaxPage || size is < 1 or > HistoryQuery.MaxPageSize)
         {
-            return ApiProblems.Validation($"page must be 1 or greater and pageSize between 1 and {HistoryQuery.MaxPageSize}.");
+            return ApiProblems.Validation($"page must be between 1 and {HistoryQuery.MaxPage} and pageSize between 1 and {HistoryQuery.MaxPageSize}.");
         }
 
         return TypedResults.Ok(await directory.ListAsync(current.Required.CompanyId, includeInactive ?? true, p, size, cancellationToken));

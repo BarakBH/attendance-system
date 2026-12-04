@@ -275,6 +275,9 @@ public sealed class AttendanceTests(ApiFactory factory) : ApiTestBase(factory)
     [InlineData("/api/attendance/me/shifts?pageSize=101")]
     [InlineData("/api/attendance/me/shifts?page=0")]
     [InlineData("/api/attendance/me/shifts?from=2026-12-09&to=2026-12-08")]
+    [InlineData("/api/attendance/me/shifts?to=9999-12-31")]                    // review finding: DateTime overflow (was 500)
+    [InlineData("/api/attendance/me/shifts?page=2147483647&pageSize=100")]   // review finding: offset overflow (was 500)
+    [InlineData("/api/attendance/me/shifts?from=not-a-date")]                // review finding: binding failure (was 500)
     public async Task Invalid_history_queries_return_validation_problem(string url)
     {
         var company = await Factory.CreateCompanyAsync();
