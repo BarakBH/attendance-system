@@ -1,0 +1,6 @@
+{
+  "plansDirectory": ".claude/plans",
+  "permissions": {
+    "defaultMode": "plan"
+  }
+}
