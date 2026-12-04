@@ -1,6 +1,9 @@
 using Attendance.Application.Abstractions;
+using Attendance.Application.Attendance;
+using Attendance.Application.Employees;
 using Attendance.Infrastructure.Identity;
 using Attendance.Infrastructure.Persistence;
+using Attendance.Infrastructure.Time;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -48,6 +51,11 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
 
         services.AddScoped<IEmployeeProvisioner, EmployeeProvisioner>();
+        services.AddScoped<AccountService>();
+        services.AddScoped<IAttendanceStore, AttendanceStore>();
+        services.AddScoped<IAttendanceQueries, AttendanceQueries>();
+        services.AddScoped<IEmployeeDirectory, EmployeeDirectory>();
+        services.AddExternalTimeSource();
         services.AddScoped<DevelopmentDataSeeder>();
         services.AddOptions<SeedOptions>().BindConfiguration(SeedOptions.SectionName);
 

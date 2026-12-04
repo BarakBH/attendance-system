@@ -1,6 +1,10 @@
+using Attendance.Application.Time;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Testcontainers.MsSql;
 
 namespace Attendance.IntegrationTests.Infrastructure;
@@ -29,7 +33,16 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Database:MigrateOnStartup", "true");
         builder.UseSetting("Seed:Enabled", "false");
         builder.UseSetting("RateLimiting:LoginPermitsPerMinute", "100000");
+
+        // Deterministic tests never call the real provider (see the explicit LiveProvider smoke test).
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IExternalTimeSource>();
+            services.AddSingleton<IExternalTimeSource>(Time);
+        });
     }
+
+    public FakeExternalTimeSource Time { get; } = new();
 
     public ApiClient CreateApiClient() =>
         new(CreateClient(new WebApplicationFactoryClientOptions

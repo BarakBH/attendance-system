@@ -1,12 +1,12 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Attendance.Api.Endpoints;
 using Attendance.Api.Security;
+using Attendance.Application;
 using Attendance.Application.Abstractions;
 using Attendance.Domain.Common;
 using Attendance.Infrastructure;
-using Attendance.Infrastructure.Identity;
 using Attendance.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -35,8 +35,8 @@ builder.Services.AddProblemDetails(options =>
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
+builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
-builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<CurrentEmployeeAccessor>();
 builder.Services.AddScoped<ICurrentEmployeeAccessor>(sp => sp.GetRequiredService<CurrentEmployeeAccessor>());
 
@@ -125,6 +125,8 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check 
 
 var api = app.MapGroup("/api").AddEndpointFilter<AntiforgeryValidationFilter>();
 api.MapAuthEndpoints();
+api.MapAttendanceEndpoints();
+api.MapEmployeeEndpoints();
 
 await app.Services.InitializeDatabaseAsync(app.Configuration, app.Environment);
 
