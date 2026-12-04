@@ -1,0 +1,46 @@
+# .NET build output
+bin/
+obj/
+*.user
+*.suo
+*.userprefs
+*.rsuser
+TestResults/
+coverage*/
+*.trx
+*.coverage
+*.coveragexml
+artifacts/
+publish/
+
+# IDEs
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+yarn-error.log*
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+appsettings.*.local.json
+*.pfx
+*.pem
+secrets.json
+
+# Claude Code personal / machine-specific settings
+.claude/settings.local.json
+.claude/**/*.local.*
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
