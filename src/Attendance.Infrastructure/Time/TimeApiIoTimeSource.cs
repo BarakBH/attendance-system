@@ -45,9 +45,10 @@ internal sealed partial class TimeApiIoTimeSource(
                 return TimeErrors.ProviderUnavailable;
             }
 
-            if (response.Headers.Age is { } age && age > TimeSpan.Zero)
+            // D4: any Age header (including "Age: 0") means the response came through a cache; reject it.
+            if (response.Headers.Contains("Age"))
             {
-                logger.LogWarning("Time provider response rejected as cached/stale (Age {AgeSeconds} s)", age.TotalSeconds);
+                logger.LogWarning("Time provider response rejected: Age header present (served from a cache)");
                 return TimeErrors.InvalidProviderResponse;
             }
 

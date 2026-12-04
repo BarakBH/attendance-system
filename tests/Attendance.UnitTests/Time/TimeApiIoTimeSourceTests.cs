@@ -71,13 +71,16 @@ public sealed class TimeApiIoTimeSourceTests
         Assert.Equal(TimeErrors.InvalidProviderResponse, result.Error);
     }
 
-    [Fact]
-    public async Task Cached_response_with_age_header_is_rejected_as_stale()
+    [Theory]
+    [InlineData(0)]   // regression: "Age: 0" was previously accepted
+    [InlineData(1)]
+    [InlineData(42)]
+    public async Task Any_age_header_is_rejected_as_cached(int ageSeconds)
     {
         using var harness = new TimeSourceHarness((_, _) =>
         {
             var response = Json(ZoneBody(WinterValue, 3600));
-            response.Headers.Age = TimeSpan.FromSeconds(42);
+            response.Headers.Age = TimeSpan.FromSeconds(ageSeconds);
             return Respond(response);
         });
 
