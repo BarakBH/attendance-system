@@ -43,18 +43,19 @@
 ## 4. Scope boundaries
 
 - **In scope (P0):** see plan Revision 2 §R2.4.
-- **Deferred if time is short:** GitHub Actions CI, containerised frontend, per-user mutation rate limit, Idempotency-Key, Scalar UI, employee detail page, frontend unit tests.
+- **Delivered from the optional list:** GitHub Actions CI.
+- **Deferred:** containerised frontend, per-user mutation rate limit, Idempotency-Key, Scalar UI, employee detail page, frontend unit tests and automated browser tests.
 - **Out of scope:** payroll calculation, billing/onboarding, attendance corrections workflow, password reset, breaks, reporting/exports, mobile apps.
 
 ## 5. Requirement-to-test traceability
 
-_Filled in as tests are implemented (milestones M1–M3)._
+Automated tests: `dotnet test Attendance.slnx` (unit tests and SQL Server integration tests). "Browser" refers to the manual end-to-end verification in Chrome recorded in `docs/AI_COLLABORATION.md`, entry 8.
 
 | Criterion | Tests |
 |---|---|
 | AC2 (atomic provisioning) | `IntegrationTests/EmployeeProvisioningTests` (create, rollback on failed employee insert, duplicate email, concurrent duplicate email) |
-| AC1 (API) | `IntegrationTests/AttendanceTests` (full day with two shifts, status, history newest first, Zurich offset in responses, Zurich-date filter, query validation). UI pending (M3) |
-| AC2 (admin) | `IntegrationTests/EmployeeAdministrationTests` (create with role field ignored, duplicate email, validation, deactivation and revocation, self-deactivation, active-only listing); company history in `TenantIsolationTests` |
+| AC1 (API) | `IntegrationTests/AttendanceTests` (full day with two shifts, status, history newest first, Zurich offset in responses, Zurich-date filter, query validation). Browser: login, status, shift start, Clock In/Out against the real TimeAPI.io, history with offsets, overnight "+1 day", DST shift, date filter, pagination, logout |
+| AC2 (admin) | `IntegrationTests/EmployeeAdministrationTests` (create with role field ignored, duplicate email, validation, deactivation and revocation, self-deactivation, active-only listing); company history in `TenantIsolationTests`. Browser: employee table, create with client-side and duplicate-email feedback, deactivate with confirmation, 409 for a clocked-in employee, company history with employee and date filters |
 | AC3 | `IntegrationTests/TenantIsolationTests` (another employee's shift → 404 in the same and in another company; admin cross-tenant get, deactivate and history → 404; company history scoped; employee calling admin endpoints → 403) |
 | AC4 | `IntegrationTests/AttendanceTests.Clock_in_persists_exact_provider_timestamp_and_round_trips_as_utc`; `UnitTests/Application/AttendanceServiceTests` (timestamp passed to the store unchanged) |
 | AC5 | `UnitTests/Time/TimeApiIoTimeSourceTests` (validation, 5xx/429 retry, timeouts, stalled body, Age header, caller cancellation); `IntegrationTests/AttendanceTests` (provider failure → 503 with no rows, invalid response on clock-out → shift stays open) |
@@ -65,4 +66,7 @@ _Filled in as tests are implemented (milestones M1–M3)._
 | AC10 (CSRF, auth) | `IntegrationTests/AuthenticationTests`; `AttendanceTests.Clock_in_requires_antiforgery_token_and_authentication` |
 | Zurich time / DST | `UnitTests/Domain/ZurichTimeTests`, `WorkShiftTests`; `IntegrationTests/AttendanceTests.Shift_across_dst_fall_back_keeps_offsets_and_utc_duration` |
 | Live provider | `UnitTests/Time/LiveTimeApiTests` (explicit; excluded from the default run) |
-| AC11 | _pending (M3)_ |
+| AC11 | Clean-checkout verification (AI_COLLABORATION entry 8): fresh copy of the repository, new database, README steps only; CI workflow `.github/workflows/ci.yml` |
+| Robustness (D12) | `AttendanceTests.Invalid_history_queries_return_validation_problem` (overflow and unparseable values); `EmployeeAdministrationTests` (malformed admin queries, malformed JSON, `no-store` and security headers) |
+| Frontend failure handling | Browser: provider unreachable → "nothing was recorded" message and no shift; conflict from another tab → message and refreshed status; deactivated session → back to sign-in |
+| Tenant isolation (UI) | Browser: the Fabrikam admin sees only Fabrikam employees and shifts; direct API calls with Contoso IDs → 404 |

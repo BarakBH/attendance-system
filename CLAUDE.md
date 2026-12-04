@@ -37,9 +37,12 @@ dotnet build Attendance.slnx
 dotnet test Attendance.slnx --filter "Category!=LiveProvider"      # needs Docker (Testcontainers)
 dotnet test tests/Attendance.UnitTests --filter "Category=LiveProvider" -- xUnit.Explicit=only   # explicit live smoke test (real TimeAPI.io)
 dotnet ef migrations add <Name> -p src/Attendance.Infrastructure -s src/Attendance.Api
-cd frontend && npm install && npm run dev                           # http://localhost:5173
+cd frontend && npm ci && npm run dev                                # http://localhost:5173
+cd frontend && npm run lint && npm run build                        # frontend checks (also run in CI)
 docker compose up -d sqlserver                                      # needs .env (copy .env.example)
 ```
+
+CI (`.github/workflows/ci.yml`) runs the backend build and tests and the frontend lint and build. In the frontend, keep runtime dependencies to `react` and `react-dom`, display the server's Zurich strings as-is, and never retry a mutation (D11).
 
 The local connection string lives in user-secrets (`ConnectionStrings:Attendance`) or the `ConnectionStrings__Attendance` environment variable. Never put it in a committed file.
 

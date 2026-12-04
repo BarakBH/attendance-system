@@ -168,3 +168,65 @@ Short records of the significant decisions. Each entry is approved by the develo
   - The Compose SA password comes from a git-ignored `.env`, with a labelled placeholder in `.env.example`.
   - SQL Server is published on `127.0.0.1` only.
   - The demo-account password is intentionally public. It applies only to the Development seed.
+
+## D11. Frontend: plain React, server-formatted Zurich time, reconcile instead of retry
+
+- **Context.** The backend is the focus. The UI must still cover the full employee and administrator workflow, cleanly and responsively.
+- **Alternatives.**
+  - (a) Router, data-fetching and component libraries (React Router, TanStack Query, a UI kit).
+  - (b) Plain React with a small hash-based navigator, one `useLoad` hook and one stylesheet.
+- **Decision.** (b). The only runtime dependencies are `react` and `react-dom`. Fewer moving parts to review and secure, and nothing here needs a library's caching or routing features.
+- **Time display.**
+  - The server sends each instant as UTC (`…Z`) and as Europe/Zurich with its offset (`…+01:00`). The UI only re-arranges the components of the Zurich string (`dd.MM.yyyy HH:mm:ss UTC+01:00`).
+  - The browser's time zone and clock never influence what is shown, and the client never sends a timestamp.
+  - Durations come from the server (computed from UTC instants). Overnight shifts are marked "+1 day".
+  - There is no live "elapsed time" counter, because it would need the browser clock.
+- **Mutations.**
+  - Buttons are disabled while a request runs; a ref also blocks a second click in the same frame.
+  - Mutations are never retried automatically. After every attempt (success, conflict, provider failure or unknown outcome) the page re-reads the status and history from the server.
+  - Error codes map to specific messages, for example "nothing was recorded" for `time.*` and "already closed, possibly from another tab" for conflicts.
+  - Deactivation uses an inline confirmation instead of a browser `confirm()` dialog.
+- **Sessions.** Any 401 from an authenticated call (expiry, deactivation, sign-out elsewhere) returns the user to the sign-in page with an explanation. An invalid antiforgery token is refreshed, and the user is asked to repeat the action.
+- **Limitations.** No frontend unit tests: the UI was verified in a real browser (see AI_COLLABORATION entry 8). The employee filter drop-down loads all employees (pages of 100), which suits companies of this size.
+
+## D12. Hardening from the M3 code and security review
+
+- **Findings fixed (with regression tests):**
+  - Unparseable query or route values (`from=not-a-date`, `employeeId=abc`) and malformed JSON bodies returned **500**. The exception handler now maps `BadHttpRequestException` to its own status (400) with code `request.invalid` and a generic detail.
+  - `to=9999-12-31` overflowed `DateTime`, and `page=2147483647` overflowed the row offset; both returned 500. Dates are now limited to 2000-01-01 … 2100-12-31 and `page` to 100,000.
+  - API responses were cacheable and had no basic security headers. They now carry `Cache-Control: no-store` (personal and attendance data), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+  - In a narrow race (deactivated between credential verification and sign-in), login returned 401 but left the new auth cookie set. It now signs out in that branch. The per-request membership check had already made that cookie unusable.
+  - Frontend: a double click within one frame could send two Clock In requests. The server rejected the second with 409, and a synchronous guard now prevents it.
+- **Reviewed without changes:**
+  - Logs contain IDs only: no emails, names, passwords or tokens. Provider requests carry no employee data.
+  - All tenant-scoped queries filter by the membership's `CompanyId`.
+  - React escapes all output (no `dangerouslySetInnerHTML`).
+  - Antiforgery covers every unsafe method in the `/api` group.
+
+## Edge cases (behaviour by design)
+
+| Case | Behaviour |
+|---|---|
+| Double click / two tabs / two devices | State-based: one wins; the other gets 409, and the UI re-reads the status (D1) |
+| Lost response | The UI reports an unknown outcome and re-reads the status; it never retries |
+| Delayed Clock Out retry for an old shift | 409 `attendance.shift_already_closed`; a later shift is never affected (explicit shift ID) |
+| Provider timeout, outage, 5xx/429, invalid or cached response | 503 with `Retry-After`, nothing persisted, bounded at about 5 s in total |
+| Provider instant earlier than the last clock-out or than the clock-in | 503 `time.inconsistent`; nothing persisted or adjusted |
+| Overnight shift | Valid; belongs to its Zurich clock-in date for filtering; shown as "+1 day" |
+| DST fall-back (the repeated 02:00–03:00 hour) | Unambiguous: every displayed time carries its offset; durations use UTC |
+| Zero-length shift | Allowed (`ClockOut >= ClockIn`) |
+| Deactivation with an open shift / of yourself | 409; history is always kept (soft deactivation) |
+| Clock In racing deactivation | Serialized by the employee row lock; an inactive employee never ends up with an open shift |
+| Deactivated employee with an open browser session | Rejected on the next request (401); the UI returns to sign-in |
+| Cross-tenant ID guessing | 404, the same response as for a non-existent ID |
+
+## Known limitations
+
+- **No request idempotency.** A delayed Clock In replay arriving after the user has clocked out opens a new shift (D1; `Idempotency-Key` is P1).
+- **No correction workflow.** A forgotten clock-out stays open and blocks deactivation; there is no audited way to fix it yet (D2).
+- **Deadlocks** are not proven impossible; a victim gets 409 and is not retried (D2). No test forces SQL error 1205.
+- **TimeAPI.io** has no SLA and no published rate limits; it is suitable for this assessment, not for production (D5).
+- **Login timing.** A non-existent email returns faster than a wrong password (no password hash is computed), which allows slow, rate-limited account enumeration.
+- **Rate limiting** is per client IP and only on login; behind a reverse proxy it needs `ForwardedHeaders`.
+- **Scale assumptions.** Offset pagination, and the full employee list loaded for the filter drop-down.
+- **No frontend unit tests**, and no automated end-to-end browser tests (the UI was verified manually in a browser).

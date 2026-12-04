@@ -130,3 +130,32 @@ Plans and their revisions are kept in `.claude/plans/`.
   - **Untranslatable queries.** Integration tests showed 500s on the employee get, create and deactivate endpoints. `Where` and `OrderBy` were applied to a DTO built through its constructor, which EF Core cannot translate. The code now filters on the entity and projects last.
   - **Lock test that never contended.** Without coordination, the read-only pre-check would have rejected most parallel requests before they reached the lock. The parallel tests therefore hold every request at a barrier inside the fake provider call, so all 10 contend for the employee lock.
 - **Verification:** see the M2 checkpoint report (unit, integration, repeated concurrency runs, live provider test, live end-to-end clock in and out via curl).
+
+## 8. M3 frontend, review and final verification (2026-12-04/05)
+
+- **Claude's contribution:**
+  - Built the employee and administrator UI with no new runtime dependencies (D11).
+  - Ran a code and security review, the browser verification and a clean-checkout verification.
+  - Completed the README, DECISIONS (D11, D12, edge cases, limitations), the traceability table and CI.
+- **Review findings, fixed with regression tests (D12):**
+  - Malformed query values and JSON bodies, an extreme `to` date and an extreme `page` returned 500 instead of 400.
+  - API responses had no `no-store` or security headers.
+  - In a narrow race, login left a cookie behind after rejecting a just-deactivated user.
+  - A double click within one frame could send two Clock In requests.
+- **Issues in Claude's own process, corrected:**
+  - A PowerShell 5.1 rewrite read UTF-8 files as ANSI and corrupted non-ASCII characters (`…` → `ג€¦`) in four new frontend files. Claude mapped each corrupted sequence back to the original character and verified that no corruption remains anywhere in the repository. Some earlier PowerShell edits had added UTF-8 BOMs to files; these are harmless and were left unchanged. Later file rewrites used Node or the editor instead.
+  - The temporary display data for the browser checks took two attempts: `sqlcmd` defaults to `QUOTED_IDENTIFIER OFF`, which the filtered unique index rejects, and the first script applied `DATEADD` to a `date` value.
+- **Verification results:**
+  - **Browser (Chrome, local Development stack, real TimeAPI.io):**
+    - employee login, Clock In and Clock Out with Zurich offsets
+    - a conflict from "another tab" reconciled with a message
+    - admin employee table; create with client-side and duplicate-email feedback
+    - deactivation: 409 while the employee was clocked in, then success, and the deactivated user's login refused
+    - company history with employee and date filters and pagination; overnight "+1 day" and DST offsets displayed correctly
+    - the Fabrikam admin saw only Fabrikam data, and direct API calls with Contoso IDs returned 404
+    - provider unreachable → "nothing was recorded" after a bounded 4.3 s, and no shift created
+    - deactivated session → back to sign-in
+    - phone-width layout; no console errors
+    - Temporary rows used for the display checks (source `ui-check`) were inserted into the local dev database only, and deleted afterwards.
+  - **Clean checkout:** a fresh copy of the files git would include (114 files, no build output or secrets), README steps only, on a new database volume. Result: migration and seed applied; SPA, proxy, login and Clock In/Out with real provider timestamps worked; 53 unit and 55 integration tests passed; the idempotent migration script was generated.
+  - **CI workflow:** written, but not yet run on GitHub; it runs on the first push.
