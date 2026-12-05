@@ -63,6 +63,47 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  e2e:
+    name: Browser smoke tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # The suite serves the compiled SPA through the API's production static hosting.
+      - name: Build the SPA
+        working-directory: frontend
+        run: npm ci && npm run build
+
+      - name: Build the test project
+        run: dotnet build tests/Attendance.IntegrationTests --configuration Release
+
+      - name: Install Chromium and its system dependencies
+        run: pwsh tests/Attendance.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+
+      # Real Kestrel (HTTPS), real authentication and SQL Server (Testcontainers), test-only fake time source.
+      # Explicit tests: never part of the default run, and never dependent on the live time provider.
+      - name: Run the E2E suite
+        run: dotnet test tests/Attendance.IntegrationTests --no-build --configuration Release --filter "Category=E2E" -- xUnit.Explicit=only
+
+      - name: Upload Playwright traces (failures only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces
+          path: tests/Attendance.IntegrationTests/bin/Release/net10.0/playwright-traces/
+          if-no-files-found: ignore
+
   container-smoke:
     name: Docker Compose stack smoke test
     runs-on: ubuntu-latest

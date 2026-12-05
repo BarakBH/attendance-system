@@ -20,5 +20,7 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="4.14.0" />
     <!-- Test-only: MetricCollector<T> for metric assertions (D15); same release train as Microsoft.Extensions.Http.Resilience. -->
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="10.10.0" />
+    <!-- Test-only: explicit browser smoke suite (E2E category). -->
+    <PackageVersion Include="Microsoft.Playwright" Version="1.65.2" />
   </ItemGroup>
 </Project>

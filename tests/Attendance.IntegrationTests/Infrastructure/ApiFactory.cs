@@ -14,7 +14,7 @@ namespace Attendance.IntegrationTests.Infrastructure;
 /// Hosts the real API against a disposable SQL Server 2022 container. Runs in the "Testing" environment:
 /// no demo seed, production cookie policy (Secure=Always; tests use an https base address).
 /// </summary>
-public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private readonly MsSqlContainer _sql = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
 
@@ -24,8 +24,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         await _sql.StartAsync();
         ConnectionString = new SqlConnectionStringBuilder(_sql.GetConnectionString()) { InitialCatalog = "AttendanceTests" }.ConnectionString;
-        _ = Server; // Starts the host, which applies migrations.
+        StartHost();
     }
+
+    /// <summary>Starts the host, which applies migrations. In-memory TestServer by default.</summary>
+    protected virtual void StartHost() => _ = Server;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -61,6 +64,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         await base.DisposeAsync();
         await _sql.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 }
 
