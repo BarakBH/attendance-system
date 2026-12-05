@@ -203,7 +203,7 @@ Short records of the significant decisions. Each entry is approved by the develo
   - Error codes map to specific messages, for example "nothing was recorded" for `time.*` and "already closed, possibly from another tab" for conflicts.
   - Deactivation uses an inline confirmation instead of a browser `confirm()` dialog.
 - **Sessions.** Any 401 from an authenticated call (expiry, deactivation, sign-out elsewhere) returns the user to the sign-in page with an explanation. An invalid antiforgery token is refreshed, and the user is asked to repeat the action.
-- **Limitations.** No frontend unit tests: the UI was verified in a real browser (see AI_COLLABORATION entry 8). The employee filter drop-down loads all employees (pages of 100), which suits companies of this size.
+- **Limitations.** No frontend unit tests: the UI was verified in a real browser (see AI_COLLABORATION entry 8) and, since M4C, by the Playwright smoke suite (D15). The employee filter drop-down loads all employees (pages of 100), which suits companies of this size.
 
 ## D12. Hardening from the M3 code and security review
 
@@ -232,6 +232,17 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Also.** Employee-scoped queries that filtered by `EmployeeId` only now also filter by `CompanyId` (defense in depth; the employee ID was already resolved from the membership).
 - **Migration.** `AuditForeignKeys` adds both FKs `WITH CHECK`. Existing development and seed data satisfy them. Before applying it to any other database, check: `SELECT e.Id FROM Employees e LEFT JOIN Employees c ON c.CompanyId = e.CompanyId AND c.Id = e.CreatedByEmployeeId WHERE e.CreatedByEmployeeId IS NOT NULL AND c.Id IS NULL` (and the same for `DeactivatedByEmployeeId`) returns no rows.
 - **Tests.** Raw SQL in `DatabaseConstraintTests`: cross-company creator, non-existent creator, cross-company deactivator, deleting a referenced creator (all 547), and NULL accepted.
+
+## D15. Operational metrics, browser automation and load verification (M4C)
+
+- **Metrics (System.Diagnostics.Metrics, no new infrastructure).**
+  - Meter `Attendance`, counter `attendance.mutations` (`{request}`): exactly one measurement per Clock In / Clock Out request, recorded in the endpoint. Tags: `operation` (`clock_in`, `clock_out`), `outcome` (`recorded`, `replayed`, `rejected`, `provider_failure`, `cancelled`) and, for failures, `error.type` = the stable ProblemDetails code (a fixed set of constants, for example `attendance.already_clocked_in` or `request.idempotency_key_invalid`). `provider_failure` covers every 503-class (`ErrorKind.Unavailable`) error, including `time.inconsistent`. `cancelled` means the client aborted the request, not a system failure. Unhandled exceptions are not counted here; they appear as 500s in the built-in `http.server.request.duration`.
+  - Meter `Attendance.TimeProvider`, histogram `attendance.time_provider.duration` (s): one measurement per complete provider operation (all retries, body read, parsing and validation), tag `outcome` = `success`, `timeout`, `http_error`, `network_error`, `invalid_response` or `cancelled` (caller cancellation, never counted as a failure). An oversized body surfaces as `network_error`, because HttpClient reports it as `HttpRequestException`. Per-attempt latency comes from the built-in `http.client.request.duration`.
+  - **Cardinality:** no IDs, keys, emails, URLs or exception messages as tags; the tests assert the allowed tag keys.
+  - **Consumption:** locally `dotnet-counters monitor -n Attendance.Api --counters Attendance,Attendance.TimeProvider`; in production the OpenTelemetry SDK with an OTLP exporter (`AddMeter("Attendance", "Attendance.TimeProvider")`), which is not installed here. Example alerts: provider failure ratio above 5 % over 5 minutes, provider p95 above 2 s, a spike in `attendance.concurrent_modification`, a sustained replay rate (client network trouble).
+- **Browser automation (Playwright for .NET, test-only).** An explicit `Category=E2E` suite in the integration test project: the real API on **Kestrel over HTTPS** (an in-memory self-signed loopback certificate) serving `frontend/dist` through the production static hosting (D17), real authentication and Testcontainers SQL Server in the `Testing` environment (Secure cookies), and the test-only fake time source. The planned Kestrel spike succeeded, so no container-based fallback was needed. Lost responses are produced with Playwright routing after the server committed. For the lost logout response the browser's exact request is forwarded out of band, because `route.fetch()` shares the browser's cookie jar and would apply the cookie deletion. A trace is kept only for failing tests. Separate CI job `e2e`.
+- **Load verification.** An explicit `Category=Load` test, in process (TestServer, no Kestrel or network) with a fixed 50 ms simulated provider latency; results and limits are in `docs/PERFORMANCE.md`. Not run in CI and not a capacity statement.
+- **Dependencies added (test projects only):** `Microsoft.Extensions.Diagnostics.Testing` (`MetricCollector<T>`) and `Microsoft.Playwright`.
 
 ## D17. One-command local reviewer deployment (Docker Compose)
 
@@ -277,4 +288,5 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Rate limiting** is per client IP and only on login; behind a reverse proxy it needs `ForwardedHeaders`.
 - **Scale assumptions.** Offset pagination, and the full employee list loaded for the filter drop-down.
 - **The Docker stack is local-only** (D17): Development environment, cookies without `Secure` over HTTP, `sa` login, Data Protection keys unencrypted on a volume. It is a reviewer convenience, not a deployment.
-- **No frontend unit tests**, and no automated end-to-end browser tests (the UI was verified manually in a browser).
+- **No frontend unit tests.** Browser behaviour is covered by the explicit Playwright smoke suite (D15), which runs in CI but not in the default local `dotnet test` run.
+- **Load evidence is bounded** (D15, `docs/PERFORMANCE.md`): one local machine, in-process host, simulated provider latency.

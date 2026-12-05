@@ -36,6 +36,8 @@ The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglo
 dotnet build Attendance.slnx
 dotnet test Attendance.slnx --filter "Category!=LiveProvider"      # needs Docker (Testcontainers)
 dotnet test tests/Attendance.UnitTests --filter "Category=LiveProvider" -- xUnit.Explicit=only   # explicit live smoke test (real TimeAPI.io)
+dotnet test tests/Attendance.IntegrationTests --filter "Category=E2E" -- xUnit.Explicit=only     # explicit Playwright suite (needs frontend/dist)
+dotnet test tests/Attendance.IntegrationTests --filter "Category=Load" -- xUnit.Explicit=only    # explicit bounded load test (docs/PERFORMANCE.md)
 docker compose up --build                                           # reviewer stack: http://localhost:8080 (Development, local only)
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait sqlserver   # dev SQL on 127.0.0.1:14333
 dotnet run --project src/Attendance.Api --launch-profile http       # dev API :5080 (migrates + seeds in Development)
@@ -50,7 +52,7 @@ dotnet ef database update -p src/Attendance.Infrastructure -s src/Attendance.Api
 - The EF design-time factory has no connection string (D10): database-touching EF commands need `--connection`. Build first and never run EF commands with `--no-build` after a failed build (stale binaries).
 - `docker compose down -v` permanently deletes the local database and Data Protection volumes. Never run it against the developer project without explicit approval; verify Docker changes in a separately named Compose project.
 
-CI (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, and the Docker Compose container smoke test. In the frontend, keep runtime dependencies to `react` and `react-dom`, display the server's Zurich strings as-is, and never retry a mutation (D11).
+CI (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, the Playwright E2E suite and the Docker Compose container smoke test. Metrics (D15) use bounded tags only: never IDs, keys, emails or messages. In the frontend, keep runtime dependencies to `react` and `react-dom`, display the server's Zurich strings as-is, and never retry a mutation (D11).
 
 The local connection string lives in user-secrets (`ConnectionStrings:Attendance`) or the `ConnectionStrings__Attendance` environment variable. Never put it in a committed file.
 

@@ -8,6 +8,7 @@ The first customer is in Zurich. The data is designed to feed payroll later; pay
 |---|---|
 | [DECISIONS.md](DECISIONS.md) | Architectural decisions, alternatives, trade-offs, edge cases, known limitations |
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Requirements, assumptions, acceptance criteria, requirement-to-test traceability |
+| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | Bounded load verification: workload, measured results, invariants, limitations |
 | [docs/AI_COLLABORATION.md](docs/AI_COLLABORATION.md) | How AI assistance and human review were used |
 | [CLAUDE.md](CLAUDE.md) | Guidance for AI coding agents working in this repository |
 | [.claude/plans/](.claude/plans/) | The approved implementation plan (Revision 2 is authoritative) |
@@ -209,11 +210,20 @@ dotnet test tests/Attendance.UnitTests --filter "Category=LiveProvider" -- xUnit
 
 # Frontend
 cd frontend && npm ci && npm run lint && npm run build
+
+# Explicit browser smoke suite (Playwright; real Kestrel over HTTPS, SQL Server and the fake time source).
+# Needs the built SPA (npm run build). The first run downloads Chromium.
+dotnet test tests/Attendance.IntegrationTests --filter "Category=E2E" -- xUnit.Explicit=only
+
+# Explicit bounded load verification (in process, simulated provider latency; see docs/PERFORMANCE.md)
+dotnet test tests/Attendance.IntegrationTests --filter "Category=Load" -- xUnit.Explicit=only
 ```
 
 The default run never calls the real provider: integration tests replace it with a deterministic fake that lives only in the test project. The integration tests cover concurrency (10 parallel Clock Ins and Clock Outs), tenant isolation, provider failure, duplicate requests and raw-SQL constraint checks. See the traceability table in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, and a Docker Compose container smoke test (`scripts/container-smoke.sh`: readiness, SPA with CSP and cache headers, 404 problem for unknown API routes, demo login, non-root process, unpublished SQL port; no Clock In/Out, so no live provider dependency) on every push to `main` and on pull requests.
+The browser suite (D15) covers six scenarios: the employee flow; a committed Clock In whose response is lost, reconciled after a reload without a duplicate, plus the explicit same-key retry; sign-out failures checked against the browser's real cookie state; administration with immediate deactivation; tenant isolation; and provider failure. The load test and its measured results are described in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, the Playwright browser suite, and a Docker Compose container smoke test (`scripts/container-smoke.sh`: readiness, SPA with CSP and cache headers, 404 problem for unknown API routes, demo login, non-root process, unpublished SQL port; no Clock In/Out, so no live provider dependency) on every push to `main` and on pull requests.
 
 Run the smoke test locally against a separately named project: `docker compose -p smoke up -d --build --wait && bash scripts/container-smoke.sh smoke`, then `docker compose -p smoke down -v` (deletes only that project’s volumes).
 
@@ -231,9 +241,10 @@ Run the smoke test locally against a separately named project: `docker compose -
 - No secrets in the repository; the API refuses to start with the development cookie relaxation outside Development.
 - ProblemDetails with stable codes and no internal details. `Cache-Control: no-store` on API responses, plus `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
 - Structured JSON logs outside Development, without personal data; provider latency and failures are logged.
+- Low-cardinality metrics (D15): `attendance.mutations` by operation, outcome (recorded, replayed, rejected, provider failure, cancelled) and error code, and `attendance.time_provider.duration` by outcome. Inspect them locally with `dotnet-counters monitor -n Attendance.Api --counters Attendance,Attendance.TimeProvider`.
 - Liveness and readiness health checks; migrations applied explicitly outside Development.
 - Compiled SPA served same-origin by the API with a strict Content-Security-Policy (no inline scripts or styles), immutable caching for hashed assets and no SPA fallback; non-root container image without secrets (D17).
-- CI for the backend tests (with real SQL Server), the frontend build and the container stack.
+- CI for the backend tests (with real SQL Server), the frontend build, the browser smoke suite and the container stack; a bounded load verification (`docs/PERFORMANCE.md`).
 
 **Required before production (not implemented)**
 
@@ -241,7 +252,7 @@ Run the smoke test locally against a separately named project: `docker compose -
 - **Hosting:** the Docker stack is local-only (Development environment, plain HTTP, `sa`). Production needs TLS termination, the `Production` environment, and `ForwardedHeaders` configuration so rate limiting and HTTPS see the real client.
 - **Data Protection keys** protected at rest (the local volume stores them unencrypted) and shared across instances (otherwise cookies and antiforgery tokens break on restart or scale-out).
 - **Secrets** in a vault (for example Azure Key Vault); a least-privilege SQL login instead of `sa`.
-- **Observability:** metrics and alerts on provider failures and latency, 5xx rates and lock waits; centralised logs and tracing.
+- **Observability:** an OpenTelemetry exporter for the existing meters (`Attendance`, `Attendance.TimeProvider`) plus dashboards and alerts (for example provider failure ratio above 5 % over 5 minutes, provider p95 above 2 s, lock-wait and 5xx rates); centralised logs and tracing.
 - **Operations:** backups and restore tests, an audited attendance-correction workflow (an open shift currently blocks deactivation), password reset and an account-recovery flow, and company onboarding.
 - **Robustness:** per-user mutation rate limits, and data retention and GDPR/nDSG processes.
 
