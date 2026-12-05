@@ -8,6 +8,9 @@ public enum ErrorKind
     Forbidden,
     NotFound,
     Conflict,
+
+    /// <summary>A well-formed request that cannot be processed as sent (e.g. an idempotency key reused for a different request).</summary>
+    Unprocessable,
     Unavailable,
 }
 

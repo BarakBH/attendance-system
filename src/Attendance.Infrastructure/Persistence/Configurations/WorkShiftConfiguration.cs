@@ -25,6 +25,9 @@ internal sealed class WorkShiftConfiguration : IEntityTypeConfiguration<WorkShif
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Id).ValueGeneratedNever();
 
+        // Target of the ledger's ownership foreign key: (company, employee, shift) must match exactly.
+        builder.HasAlternateKey(s => new { s.CompanyId, s.EmployeeId, s.Id }).HasName("AK_WorkShifts_Company_Employee_Id");
+
         // Composite FK: a shift can only reference an employee of the same company.
         builder.HasOne<Employee>()
             .WithMany()

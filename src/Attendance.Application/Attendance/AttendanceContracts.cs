@@ -34,6 +34,15 @@ public sealed record ShiftDto(
             source);
 }
 
+/// <summary>
+/// Outcome of Clock In / Clock Out. <see cref="Replayed"/> is true when the idempotency key had already committed:
+/// nothing was written, and <see cref="Shift"/> is the current representation of the shift that request affected.
+/// </summary>
+public sealed record AttendanceMutationResult(ShiftDto Shift, bool Replayed);
+
+/// <summary>A committed attendance request, as returned by the read-only reconciliation lookup.</summary>
+public sealed record AttendanceRequestDto(AttendanceOperation Operation, ShiftDto Shift);
+
 public enum AttendanceStatus
 {
     ClockedOut,

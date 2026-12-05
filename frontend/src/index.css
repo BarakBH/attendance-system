@@ -90,6 +90,12 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .alert-error { background: #fdecec; border-color: #f6c6c6; color: #8c1d18; }
 .alert-success { background: var(--green-bg); border-color: #bfe5cc; color: var(--green); }
 .alert-info { background: var(--blue-bg); border-color: #c9d8f7; color: #1e3a8a; }
+.pending-banner { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.75rem 0.9rem; border-radius: 8px; border: 1px solid #f0d58a; background: #fff8e1; color: #6b4e00; font-size: 0.9rem; }
+.pending-banner p { margin: 0; }
+.pending-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.session-panel { max-width: 36rem; margin: 2rem auto; border-color: #f0d58a; }
+.session-panel h2 { margin: 0; }
+.session-panel p { margin: 0; }
 .badge { display: inline-block; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
 .badge-green { background: var(--green-bg); color: var(--green); }
 .badge-gray { background: var(--gray-bg); color: var(--muted); }

@@ -32,6 +32,14 @@ export interface CurrentAttendance {
   openShift: Shift | null
 }
 
+export type AttendanceAction = 'ClockIn' | 'ClockOut'
+
+/** A committed attendance request, returned by the read-only reconciliation lookup. */
+export interface AttendanceRequest {
+  operation: AttendanceAction
+  shift: Shift
+}
+
 export interface Page<T> {
   items: T[]
   page: number
@@ -76,11 +84,16 @@ export class ApiError extends Error {
     this.code = code
   }
 
-  /** True when the outcome of a mutation is unknown (network failure or unexpected server error). */
+  /**
+   * True when the outcome of a mutation is unknown: no response (network failure), an unexpected server error
+   * without a stable error code, or a success status whose body could not be read (the change may have committed).
+   */
   get isUncertain(): boolean {
-    return this.status === 0 || (this.status >= 500 && !this.code)
+    return this.status === 0 || this.code === UNREADABLE_RESPONSE || (this.status >= 500 && !this.code)
   }
 }
+
+const UNREADABLE_RESPONSE = 'response.unreadable'
 
 let antiforgeryToken: string | null = null
 let onUnauthorized: (() => void) | null = null
@@ -103,13 +116,19 @@ async function refreshAntiforgeryToken(): Promise<void> {
   antiforgeryToken = ((await response.json()) as { requestToken: string }).requestToken
 }
 
-async function request<T>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown, notifyUnauthorized = true): Promise<T> {
+async function request<T>(
+  path: string,
+  method: 'GET' | 'POST' = 'GET',
+  body?: unknown,
+  notifyUnauthorized = true,
+  extraHeaders: Record<string, string> = {},
+): Promise<T> {
   const isMutation = method !== 'GET'
   if (isMutation && antiforgeryToken === null) {
     await refreshAntiforgeryToken()
   }
 
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (isMutation && antiforgeryToken) headers['X-XSRF-TOKEN'] = antiforgeryToken
 
@@ -151,7 +170,13 @@ async function request<T>(path: string, method: 'GET' | 'POST' = 'GET', body?: u
     throw new ApiError(response.status, detail, code)
   }
 
-  return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
+  if (response.status === 204) return undefined as T
+  try {
+    return (await response.json()) as T
+  } catch {
+    // The server answered with success, but the body was cut off or malformed: the change may have committed.
+    throw new ApiError(response.status, 'The response could not be read, so the result of the action is unknown.', UNREADABLE_RESPONSE)
+  }
 }
 
 function query(params: Record<string, string | number | boolean | undefined>): string {
@@ -169,14 +194,22 @@ export async function login(email: string, password: string): Promise<Profile> {
   // Fresh anonymous token for the login request, then a new token bound to the authenticated identity.
   await refreshAntiforgeryToken()
   const profile = await request<Profile>('/api/auth/login', 'POST', { email, password }, false)
-  await refreshAntiforgeryToken()
+  try {
+    await refreshAntiforgeryToken()
+  } catch {
+    // The sign-in itself succeeded (the cookie is set). Drop the pre-login token; the next mutation fetches a new one.
+    antiforgeryToken = null
+  }
   return profile
 }
 
+/** Throws if the server did not confirm the sign-out; callers must then verify the session (see App). */
 export async function logout(): Promise<void> {
   try {
     await request<void>('/api/auth/logout', 'POST', undefined, false)
   } finally {
+    // Tokens are bound to the identity: never reuse the old one, whatever the outcome.
+    antiforgeryToken = null
     await refreshAntiforgeryToken().catch(() => undefined)
   }
 }
@@ -189,11 +222,21 @@ export function getProfile(): Promise<Profile> {
 
 export const getCurrentAttendance = () => request<CurrentAttendance>('/api/attendance/me/current')
 
-/** No body: the server obtains the timestamp from the external Europe/Zurich time API. */
-export const clockIn = () => request<Shift>('/api/attendance/me/clock-in', 'POST')
+/**
+ * No body: the server obtains the timestamp from the external Europe/Zurich time API. `requestKey` identifies one
+ * logical user action; resending the same key never records a second attendance event (the server replays it).
+ */
+export const clockIn = (requestKey: string) =>
+  request<Shift>('/api/attendance/me/clock-in', 'POST', undefined, true, { 'Idempotency-Key': requestKey })
 
-export const clockOut = (shiftId: string) =>
-  request<Shift>(`/api/attendance/me/shifts/${encodeURIComponent(shiftId)}/clock-out`, 'POST')
+export const clockOut = (shiftId: string, requestKey: string) =>
+  request<Shift>(`/api/attendance/me/shifts/${encodeURIComponent(shiftId)}/clock-out`, 'POST', undefined, true, {
+    'Idempotency-Key': requestKey,
+  })
+
+/** Read-only: the committed request for this key. A 404 only means none is visible yet; it may still be in flight. */
+export const getAttendanceRequest = (requestKey: string) =>
+  request<AttendanceRequest>(`/api/attendance/me/requests/${encodeURIComponent(requestKey)}`)
 
 export const getMyShifts = (filter: HistoryFilter) =>
   request<Page<Shift>>(`/api/attendance/me/shifts${query({ from: filter.from, to: filter.to, page: filter.page, pageSize: filter.pageSize })}`)

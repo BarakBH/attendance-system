@@ -159,3 +159,28 @@ Plans and their revisions are kept in `.claude/plans/`.
     - Temporary rows used for the display checks (source `ui-check`) were inserted into the local dev database only, and deleted afterwards.
   - **Clean checkout:** a fresh copy of the files git would include (114 files, no build output or secrets), README steps only, on a new database volume. Result: migration and seed applied; SPA, proxy, login and Clock In/Out with real provider timestamps worked; 53 unit and 55 integration tests passed; the idempotent migration script was generated.
   - **CI workflow:** written, but not yet run on GitHub; it runs on the first push.
+
+## 9. M4A core correctness (2026-12-05)
+
+- **Human review of the plan:** the developer rejected Revision 1 of the M4 plan and requested a full Revision 2. Changes requested included: a separate ledger table instead of key columns on `WorkShifts`; closing the race where a request misses the key and then reports 409 for a same-key request that committed meanwhile; `sessionStorage` for the operation key; auth transition fixes; and testing the `Cache-Control` header before adding it. The developer approved Revision 2 with six binding clarifications (plan §11), for example that a 404 from the lookup does not prove a request is no longer in flight.
+- **Claude's contribution:** implemented M4A: auth transitions, tenant-safe audit FKs and predicates, the idempotency ledger with its lookup endpoint, the frontend uncertain-operation lifecycle, provider documentation corrections, and the banned-API analyzer, together with the tests listed in `docs/REQUIREMENTS.md`.
+- **Issues in Claude's own process, corrected:**
+  - The first `AuditForeignKeys` migration also contained the ledger's alternate key on `WorkShifts`, because the ledger configuration was already registered when that migration was generated. Claude removed the migration and regenerated it with the ledger configuration temporarily excluded, so each migration contains only its own changes. The temporary exclusion was then removed.
+  - The first analyzer probe only showed the Domain error, because the Domain build failed first. A second, Application-only probe confirmed the analyzer fires in both projects.
+- **Evidence that the race fix is tested:** with the lock-based conflict resolution temporarily disabled, the lookup/pre-check race test failed (409 instead of a replay). It passed again once the code was restored.
+- **Provider probe:** 10 requests, 2 s apart. Without `Cache-Control: no-cache`: 4 × 200 and 1 × 502. With it: 5 × 200. The header was not added (D5).
+- **Verification results:** build 0 warnings; 66 unit and 88 integration tests passed; race and concurrency tests passed 20 out of 20 repeated runs; the LiveProvider smoke test passed against the real TimeAPI.io; the M4A migration SQL was reviewed; frontend lint and build passed.
+- **Human review of the verification:** the developer approved the backend evidence and required a migration pre-check and a manual browser verification on the existing development database before any commit.
+- **Development database migration:** the D14 pre-check found 0 invalid creator and 0 invalid deactivator references. The API applied both migrations on startup without a reset (2 companies, 8 employees and 10 shifts kept), and all three new foreign keys are trusted (checked against existing rows).
+  - **Claude's mistake, disclosed:** the first attempt used `dotnet ef database update`. Because the project has a design-time factory, that command ignored user-secrets and created an empty, schema-only `Attendance_DesignTime` database on a local Windows SQL Server instance instead. The development database was not affected; that stray database was left in place for the developer to decide on.
+- **Browser verification (Chrome, local stack, real TimeAPI.io):**
+  - Employee login, Clock In and Clock Out with Zurich offsets, and history (including the shifts from before the migration).
+  - Every mutation carried a fresh UUID `Idempotency-Key`. A missing, malformed or all-zero key returned 400 `request.idempotency_key_invalid`.
+  - Lost responses were simulated in the page after the server committed. The page sent only the read-only lookup, with no second POST, and reported the action as recorded.
+  - With the lookup also unreachable, the pending banner appeared and the stored identity survived a reload. On reload the read-only lookup confirmed the commit, with 0 POSTs.
+  - The explicit same-key retry returned `Idempotent-Replayed: true`. A planted, never-sent key produced the 404 "no record yet" banner, and nothing was sent until the user chose to retry.
+  - The database showed exactly 3 new shifts, each with one Clock In and one Clock Out ledger row.
+  - A logout that never reached the server showed the blocking session panel, with attendance hidden and `/api/auth/me` still returning 200. A logout processed by the server whose response the app saw as failed reconciled to the login page. Reloads after sign-out stayed signed out.
+  - Admin: created an employee and deactivated them, with same-company audit references stored. Company history showed all 13 shifts, including those of deactivated employees.
+  - API log: no errors, no personal data; two provider 502s were absorbed by the retry. Console: one Vite dev-server HMR error after a reload triggered from a script; a normal navigation rendered correctly.
+  - **Found and fixed:** the transient "Checking with the server…" notice stayed visible under the pending banner after the check finished. It is now cleared; re-verified in the browser.

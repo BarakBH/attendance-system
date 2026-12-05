@@ -19,10 +19,13 @@ internal static class AttendanceEndpoints
             .WithSummary("Current attendance status of the authenticated employee.");
 
         me.MapPost("/clock-in", ClockIn)
-            .WithSummary("Opens a shift using a fresh timestamp from the external Europe/Zurich time service. No request body; timestamps are never accepted from clients.");
+            .WithSummary("Opens a shift using a fresh timestamp from the external Europe/Zurich time service. No request body; timestamps are never accepted from clients. Requires an Idempotency-Key (UUID): resending the same key replays the committed result (Idempotent-Replayed: true) without recording another event.");
 
         me.MapPost("/shifts/{shiftId:guid}/clock-out", ClockOut)
-            .WithSummary("Closes the given open shift using a fresh external timestamp. No request body.");
+            .WithSummary("Closes the given open shift using a fresh external timestamp. No request body. Requires an Idempotency-Key (UUID); see Clock In.");
+
+        me.MapGet("/requests/{requestKey:guid}", GetRequest)
+            .WithSummary("Read-only reconciliation: the committed attendance request for this Idempotency-Key, or 404 if none is visible at this moment (an earlier request may still be in flight).");
 
         me.MapGet("/shifts", GetMyShifts)
             .WithSummary("The authenticated employee's shifts, newest first. 'from'/'to' are Europe/Zurich dates (yyyy-MM-dd) applied to the clock-in instant.");
@@ -40,18 +43,53 @@ internal static class AttendanceEndpoints
         return TypedResults.Ok(await queries.GetCurrentAsync(employee.CompanyId, employee.EmployeeId, cancellationToken));
     }
 
-    private static async Task<IResult> ClockIn(ICurrentEmployeeAccessor current, AttendanceService attendance, CancellationToken cancellationToken)
+    private static async Task<IResult> ClockIn(HttpContext context, ICurrentEmployeeAccessor current, AttendanceService attendance, CancellationToken cancellationToken)
     {
-        var result = await attendance.ClockInAsync(current.Required, cancellationToken);
-        return result.IsSuccess
-            ? TypedResults.Created($"/api/attendance/me/shifts/{result.Value.Id}", result.Value)
-            : result.Error.ToProblem();
+        if (!IdempotencyKeyHeader.TryRead(context.Request, out var requestKey))
+        {
+            return ApiProblems.IdempotencyKeyInvalid();
+        }
+
+        var result = await attendance.ClockInAsync(current.Required, requestKey, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return result.Error.ToProblem();
+        }
+
+        MarkReplay(context, result.Value);
+        return TypedResults.Created($"/api/attendance/me/shifts/{result.Value.Shift.Id}", result.Value.Shift);
     }
 
-    private static async Task<IResult> ClockOut(Guid shiftId, ICurrentEmployeeAccessor current, AttendanceService attendance, CancellationToken cancellationToken)
+    private static async Task<IResult> ClockOut(Guid shiftId, HttpContext context, ICurrentEmployeeAccessor current, AttendanceService attendance, CancellationToken cancellationToken)
     {
-        var result = await attendance.ClockOutAsync(current.Required, shiftId, cancellationToken);
+        if (!IdempotencyKeyHeader.TryRead(context.Request, out var requestKey))
+        {
+            return ApiProblems.IdempotencyKeyInvalid();
+        }
+
+        var result = await attendance.ClockOutAsync(current.Required, shiftId, requestKey, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return result.Error.ToProblem();
+        }
+
+        MarkReplay(context, result.Value);
+        return TypedResults.Ok(result.Value.Shift);
+    }
+
+    private static async Task<IResult> GetRequest(Guid requestKey, ICurrentEmployeeAccessor current, AttendanceService attendance, CancellationToken cancellationToken)
+    {
+        var result = await attendance.GetRequestAsync(current.Required, requestKey, cancellationToken);
         return result.IsSuccess ? TypedResults.Ok(result.Value) : result.Error.ToProblem();
+    }
+
+    /// <summary>A replay returns the original success status with the current representation of the affected shift.</summary>
+    private static void MarkReplay(HttpContext context, AttendanceMutationResult result)
+    {
+        if (result.Replayed)
+        {
+            context.Response.Headers[IdempotencyKeyHeader.ReplayedHeaderName] = "true";
+        }
     }
 
     private static async Task<IResult> GetMyShifts(

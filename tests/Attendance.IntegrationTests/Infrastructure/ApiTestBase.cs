@@ -16,11 +16,22 @@ public abstract class ApiTestBase
     {
         Factory = factory;
         factory.Time.Reset();
+        factory.Commands.Reset();
     }
 
     protected ApiFactory Factory { get; }
 
     protected FakeExternalTimeSource Time => Factory.Time;
+
+    protected TestCommandInterceptor Commands => Factory.Commands;
+
+    /// <summary>Ledger rows of an employee, read directly from the database.</summary>
+    private protected async Task<List<AttendanceRequest>> LedgerOfAsync(Guid employeeId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AttendanceDbContext>();
+        return await db.AttendanceRequests.AsNoTracking().Where(r => r.EmployeeId == employeeId).ToListAsync();
+    }
 
     protected async Task<(ApiClient Client, TestEmployee Employee)> SignInNewAsync(Guid companyId, EmployeeRole role = EmployeeRole.Employee)
     {
@@ -63,18 +74,21 @@ public abstract class ApiTestBase
         Assert.Equal(code, json.RootElement.GetProperty("code").GetString());
     }
 
-    protected static async Task<Guid> ClockInAsync(ApiClient client)
+    protected static async Task<Guid> ClockInAsync(ApiClient client, Guid? idempotencyKey = null)
     {
-        using var response = await client.PostAsync("/api/attendance/me/clock-in");
+        using var response = await client.ClockInAsync(idempotencyKey);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await JsonAsync(response)).GetProperty("id").GetGuid();
     }
 
-    protected static async Task ClockOutAsync(ApiClient client, Guid shiftId)
+    protected static async Task ClockOutAsync(ApiClient client, Guid shiftId, Guid? idempotencyKey = null)
     {
-        using var response = await client.PostAsync($"/api/attendance/me/shifts/{shiftId}/clock-out");
+        using var response = await client.ClockOutAsync(shiftId, idempotencyKey);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
+
+    protected static bool IsReplay(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Idempotent-Replayed", out var values) && values.Single() == "true";
 
     protected static DateTime Utc(int year, int month, int day, int hour, int minute, int second = 0) =>
         new(year, month, day, hour, minute, second, DateTimeKind.Utc);

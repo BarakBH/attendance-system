@@ -22,7 +22,7 @@
 | Shifts | Zero-length shifts allowed (`ClockOut >= ClockIn`); overnight shifts valid; breaks and manual corrections out of scope |
 | Deactivation | Soft only; rejected while the employee has an open shift |
 | History filter | `from`/`to` are Europe/Zurich calendar dates applied to the clock-in instant; overnight shifts belong to their start date |
-| Duplicate requests | Rejected based on current state (D1); full request idempotency deferred |
+| Duplicate requests | Rejected based on current state, plus durable request idempotency with a required `Idempotency-Key` (D1, M4) |
 
 ## 3. Acceptance criteria
 
@@ -70,3 +70,6 @@ Automated tests: `dotnet test Attendance.slnx` (unit tests and SQL Server integr
 | Robustness (D12) | `AttendanceTests.Invalid_history_queries_return_validation_problem` (overflow and unparseable values); `EmployeeAdministrationTests` (malformed admin queries, malformed JSON, `no-store` and security headers) |
 | Frontend failure handling | Browser: provider unreachable → "nothing was recorded" message and no shift; conflict from another tab → message and refreshed status; deactivated session → back to sign-in |
 | Tenant isolation (UI) | Browser: the Fabrikam admin sees only Fabrikam employees and shifts; direct API calls with Contoso IDs → 404 |
+| Idempotency (D1, M4) | `IntegrationTests/IdempotencyTests` (lost-response and delayed replays, replay while the provider is down, key not poisoned by a provider failure, 422 reuse across operations and shifts, independent keys per employee and tenant, deactivated replay → 401, invalid headers → 400, 10× parallel same-key Clock In and Clock Out, same key raced across operations, commit between lookup and pre-check via a command interceptor, atomic rollback of shift + ledger, pre-ledger shift closable, lookup endpoint); `DatabaseConstraintTests` (ledger PK 2627, one entry per event 2601, ownership and tenant FK 547, operation check, referenced shift not deletable); `UnitTests/Application/AttendanceServiceTests` (decision table) |
+| Audit references (D14) | `DatabaseConstraintTests` (cross-company and non-existent creator, cross-company deactivator, referenced creator not deletable, NULL accepted) |
+| Clock ban (invariant 1) | Compile time: `BannedApiAnalyzers` in Domain and Application (`src/BannedSymbols.txt`) |

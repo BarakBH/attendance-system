@@ -1,4 +1,5 @@
 using Attendance.Application.Time;
+using Attendance.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -39,10 +40,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         {
             services.RemoveAll<IExternalTimeSource>();
             services.AddSingleton<IExternalTimeSource>(Time);
+            services.ConfigureDbContext<AttendanceDbContext>(options => options.AddInterceptors(Commands));
         });
     }
 
     public FakeExternalTimeSource Time { get; } = new();
+
+    /// <summary>Test-only command interceptor for deterministic race and rollback scenarios.</summary>
+    public TestCommandInterceptor Commands { get; } = new();
 
     public ApiClient CreateApiClient() =>
         new(CreateClient(new WebApplicationFactoryClientOptions

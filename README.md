@@ -149,8 +149,8 @@ The EF CLI uses a design-time factory without credentials; pass `--connection` w
 | `Database:MigrateOnStartup` | `false` (`true` in Development) | Apply migrations at startup |
 | `Seed:Enabled`, `Seed:DemoPassword` | `false` (enabled in Development) | Demo data; seeding runs only in Development |
 | `TimeProvider:BaseUrl` | `https://timeapi.io` | Must be HTTPS |
-| `TimeProvider:AttemptTimeout` / `TotalTimeout` | `00:00:02` / `00:00:05` | Per attempt, and for the whole call including the body |
-| `TimeProvider:MaxRetries` / `RetryDelay` | `1` / `00:00:00.200` | Retries for 5xx, 408, 429, network errors and timeouts |
+| `TimeProvider:AttemptTimeout` / `TotalTimeout` | `00:00:02` / `00:00:05` | Per attempt up to the response headers; total for all attempts, body read, parsing and validation (a stalled body is bounded only by the total) |
+| `TimeProvider:MaxRetries` / `RetryDelay` | `1` / `00:00:00.200` | Retries network errors, attempt timeouts, 5xx, 408 and 429; never other 4xx, body failures, invalid or cached (`Age`) responses, or the total timeout |
 | `TimeProvider:SkewWarningThreshold` | `00:02:00` | Logs a warning only; never rejects or alters a timestamp |
 | `RateLimiting:LoginPermitsPerMinute` | `10` | Per client IP |
 | `Security:AllowInsecureDevelopmentCookies` | `false` (`true` in Development) | Allows the cookies over plain HTTP locally. The API refuses to start if this is set outside Development |
@@ -166,14 +166,17 @@ All mutations require the auth cookie and the `X-XSRF-TOKEN` header (token from 
 | `GET /api/auth/antiforgery` | anyone | Returns `{ requestToken }` |
 | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | — / signed in | Login is rate limited; lockout after 5 failures for 15 min |
 | `GET /api/attendance/me/current` | employee | `ClockedIn` / `ClockedOut` with the open shift |
-| `POST /api/attendance/me/clock-in` | employee | No body. 201; 409 `attendance.already_clocked_in`; 503 `time.*` (nothing persisted) |
-| `POST /api/attendance/me/shifts/{id}/clock-out` | employee | No body. 200; 404 for a shift that isn't yours; 409 `attendance.shift_already_closed`; 503 `time.*` |
+| `POST /api/attendance/me/clock-in` | employee | No body; `Idempotency-Key` required. 201; 409 `attendance.already_clocked_in`; 503 `time.*` (nothing persisted) |
+| `POST /api/attendance/me/shifts/{id}/clock-out` | employee | No body; `Idempotency-Key` required. 200; 404 for a shift that isn't yours; 409 `attendance.shift_already_closed`; 503 `time.*` |
+| `GET /api/attendance/me/requests/{key}` | employee | Read-only: 200 `{ operation, shift }` for your committed request, else 404 `attendance.request_not_found` (it may still be in flight) |
 | `GET /api/attendance/me/shifts?from&to&page&pageSize` | employee | `from`/`to` are Zurich dates (`yyyy-MM-dd`) applied to the clock-in instant |
 | `GET /api/attendance/shifts?employeeId&from&to&page&pageSize` | admin | Company-wide history |
 | `GET /api/employees?includeInactive&page&pageSize`, `GET /api/employees/{id}` | admin | Own company only; other companies return 404 |
 | `POST /api/employees` | admin | `{firstName, lastName, email, initialPassword}`; always creates a regular employee |
 | `POST /api/employees/{id}/deactivate` | admin | Soft deactivation; 409 while a shift is open or when targeting yourself |
 | `GET /health/live`, `GET /health/ready` | anyone | Liveness; readiness includes the database |
+
+**Idempotency (D1).** Clock In and Clock Out require exactly one `Idempotency-Key` header holding a canonical UUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, not all zeros); otherwise 400 `request.idempotency_key_invalid`. Use a new key per user action. Resending a key that already committed returns the original status with `Idempotent-Replayed: true` and the shift's current state, without writing anything or calling the time provider. Reusing a key for another operation or shift returns 422 `attendance.idempotency_key_reused`. Only successes are recorded, so a key whose request failed can be retried.
 
 Shift times are returned as UTC (`...Z`) and as Europe/Zurich with the offset (`...+01:00` / `+02:00`). Durations are computed by the server from the UTC instants.
 
@@ -200,6 +203,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests and
 
 - Attendance timestamps only from the external provider: strict validation, bounded timeouts and retry, no fallback; 503 and nothing persisted on failure.
 - Concurrency safety: employee-row locking, invariants re-checked inside the transaction, and database constraints as the final backstop.
+- Durable request idempotency for Clock In and Clock Out: at most one attendance event per key, enforced by a ledger table with composite ownership keys (D1).
 - Tenant isolation from the server-side membership; cross-tenant access returns 404; tested at the API and database level.
 - Identity password hashing, lockout, a login rate limit, and an HttpOnly, Secure, SameSite=Strict cookie with an 8 h non-sliding lifetime.
 - Antiforgery on every mutation, including login and logout.
@@ -218,7 +222,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests and
 - **Secrets** in a vault (for example Azure Key Vault); a least-privilege SQL login instead of `sa`.
 - **Observability:** metrics and alerts on provider failures and latency, 5xx rates and lock waits; centralised logs and tracing.
 - **Operations:** backups and restore tests, an audited attendance-correction workflow (an open shift currently blocks deactivation), password reset and an account-recovery flow, and company onboarding.
-- **Robustness:** an `Idempotency-Key` for mutations (see D1), per-user mutation rate limits, a Content-Security-Policy on the hosted SPA, and data retention and GDPR/nDSG processes.
+- **Robustness:** per-user mutation rate limits, a Content-Security-Policy on the hosted SPA, and data retention and GDPR/nDSG processes.
 
 ## Troubleshooting
 

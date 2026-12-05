@@ -4,24 +4,25 @@ Short records of the significant decisions. Each entry is approved by the develo
 
 ---
 
-## D1. Duplicate prevention: state-based now, `Idempotency-Key` deferred
+## D1. Duplicate prevention: state invariants plus a durable idempotency ledger (revised in M4)
 
-- **Context.** Double-clicks, retries, multiple devices and lost responses can all produce duplicate Clock In or Clock Out requests.
-- **Alternatives.**
-  - (a) Prevent duplicates from the current shift state, enforced by the database.
-  - (b) Full request idempotency: store each request key with its response.
-- **Decision.** (a) is P0:
+- **Context.** Double-clicks, retries, multiple devices and lost responses can all produce duplicate Clock In or Clock Out requests. M0–M3 shipped state-based prevention only; M4 adds request idempotency (D13).
+- **Layer 1, state invariants (unchanged since M2).**
   - A filtered unique index allows only one open shift per employee.
-  - Clock Out is bound to an explicit `shiftId`, and the update only applies while `ClockOutUtc IS NULL`.
-  - A conflict returns 409, and the client reconciles through `GET /api/attendance/me/current`.
+  - Clock Out targets an explicit `shiftId`; a closed shift is never modified (`rowversion`).
   - The frontend never retries a mutation automatically.
-
-  (b) is P1, done only if time allows.
-- **Trade-offs and limitations.**
-  - State-based prevention guarantees the invariants, but it does not make a request idempotent.
-  - A lost response leaves the client unsure whether its request committed. Re-reading the current state resolves this.
-  - A **delayed Clock In replay** that arrives after the user has already clocked out would open a new shift. Only (b) prevents that.
-  - A delayed Clock Out retry cannot close a later shift, because it targets the old shift's ID and gets 409.
+- **Layer 2, request idempotency (M4).**
+  - `Idempotency-Key` is **required** on both mutations: exactly one canonical UUID (`D` format, not all zeros), otherwise 400 `request.idempotency_key_invalid`.
+  - Identity is `(CompanyId, EmployeeId, key)` from the authenticated membership. The same UUID used by another employee or tenant is independent.
+  - Ledger table `AttendanceRequests`: PK `(CompanyId, EmployeeId, RequestKey)` (one identity per key across both operations); unique `(CompanyId, EmployeeId, ShiftId, Operation)` (one request per attendance event); check `Operation IN (1, 2)`; composite FK `(CompanyId, EmployeeId, ShiftId) → WorkShifts(CompanyId, EmployeeId, Id)` proving ownership, with tenant membership following transitively from the existing shift FK.
+  - The ledger row is inserted in the same transaction as the shift write, under the employee lock. **Only committed successes are recorded**: rejections, provider failures and rolled-back writes persist nothing, so a key is never poisoned.
+  - A replay of a committed key returns the original status (201 with `Location`, or 200) with `Idempotent-Replayed: true` and the **current** representation of the shift. It writes nothing and does not call the provider. Reusing a key for another operation or another shift returns 422 `attendance.idempotency_key_reused`.
+  - `GET /api/attendance/me/requests/{key}` is a read-only lookup (200 `{ operation, shift }` or 404 `attendance.request_not_found`). A 404 proves only that no committed request is visible at that moment, not that none is in flight.
+- **Race handling.** The lock-free pre-check never answers a conflict on its own: the key is first looked up under the employee lock, so a same-key request that committed in between is replayed instead of reported as 409. After a provider failure, a final lookup replays a same-key request that committed meanwhile. After a unique violation or deadlock, the change tracker is cleared and the key is looked up again.
+- **Guarantee.** At most one attendance event per (company, employee, key). Not exactly-once delivery: concurrent *first* attempts may each call the provider, and only one commits.
+- **Residual.** A request that was rejected (409/404/422/503) records nothing, so a much later duplicate of it executes as a new intent, still subject to every state invariant. The SPA reuses a key only for an explicit user retry of an unresolved operation, so this needs an infrastructure-level replay.
+- **Frontend (D11).** The operation identity (`companyId`, `employeeId`, action, target shift, key) is written to `sessionStorage` before sending. A definite outcome clears it; an uncertain one (no response, 5xx without a code, unreadable 2xx body) triggers the read-only lookup. If the lookup does not confirm it, the user sees an explicit *Retry (same request)* / *Check again* / *Discard* choice. The normal action button always starts a new key.
+- **References.** `AttendanceService`, `AttendanceStore`, `Persistence/Configurations/AttendanceRequestConfiguration.cs`, migration `AttendanceRequests`, `frontend/src/pendingOperation.ts`. Tests: `IntegrationTests/IdempotencyTests.cs`, `DatabaseConstraintTests.cs`, `UnitTests/Application/AttendanceServiceTests.cs`.
 
 ## D2. Deactivation is blocked while a shift is open
 
@@ -74,6 +75,10 @@ Short records of the significant decisions. Each entry is approved by the develo
     - The API **refuses to start** if the flag is set in any other environment.
     - The integration tests run in the `Testing` environment over HTTPS, so they exercise the production policy (`Secure=Always`).
   - References: `src/Attendance.Api/Program.cs`, `Security/CurrentEmployeeMiddleware.cs`, `Security/AntiforgeryValidationFilter.cs`. Tests: `tests/Attendance.IntegrationTests/AuthenticationTests.cs`.
+- **Addendum (M4): logout versus deactivation.**
+  - Logout deletes the cookie in **this browser**. There is no server-side session store, so a copy of the cookie taken earlier stays valid until its 8-hour expiry. No centralized revocation of ordinary logouts is claimed.
+  - Deactivation is **immediate** for every copy of the cookie, through the per-request membership check. The security stamp rotation is secondary.
+  - The SPA treats a failed or unanswered logout as unconfirmed: it asks `GET /api/auth/me` and shows a blocking "Sign-out could not be confirmed" panel (with attendance data hidden) unless the server answers 401. Login succeeds even if the follow-up antiforgery refresh fails; the next mutation fetches a token lazily.
 - **Why not JWT.** The browser would have to keep a token readable by JavaScript, revocation would need refresh tokens or a denylist, and the extra code buys nothing here.
 - **Production requirement.** Data Protection keys must be persistent and shared across all instances.
 
@@ -111,12 +116,17 @@ Short records of the significant decisions. Each entry is approved by the develo
   - worldtimeapi.org could not be reached, so it was rejected.
   - Transient 502s were observed on TimeAPI.io.
   - Successful responses carry no caching headers, and microsecond values change from call to call.
-- **Resilience.**
-  - One overall timeout (5 s) covers sending the request, reading the body, parsing and validating.
-  - Each attempt has its own timeout.
-  - One retry with jitter on 5xx, 408, 429 and timeouts.
-  - The response size is capped.
+- **Resilience (wording corrected in M4).**
+  - One overall timeout (5 s) covers all attempts, reading the body, parsing and validating.
+  - The per-attempt timeout (2 s) bounds each attempt **up to the response headers**. The body is buffered after the resilience pipeline, so a slow or stalled body is bounded only by the 5 s total (pinned by `Stalled_response_body_is_bounded_by_total_timeout`, which asserts a single call).
+  - **Retried** (one retry, jittered): network errors, attempt timeouts, 5xx, 408 and 429.
+  - **Not retried:** other 4xx, a stalled or failed body read, an oversized body (64 KB cap), an `Age` header, an invalid payload, and the total timeout.
   - No employee data is ever sent.
+- **Freshness honesty (M4).**
+  - Rejecting the `Age` header detects responses that carry it; it does not guarantee that every accepted response is uncached (a cache that omits `Age` is undetectable).
+  - The provider offers no cryptographic or verifiable proof of freshness. Server-clock skew is logged for diagnostics only.
+  - Deterministic time substitutes exist only in the test projects. `BannedApiAnalyzers` forbids `DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow` and `TimeProvider.System` in Domain and Application at compile time (`src/BannedSymbols.txt`).
+- **`Cache-Control: no-cache` on provider requests: not added (M4).** The M0 evaluation saw 2 out of 2 requests with the header return 502. A probe on 2026-12-05 (10 requests, 2 s apart, interleaved) saw 4 × 200 + 1 × 502 without the header and 5 × 200 with it. The 502s look intermittent and the header is neither proven harmful nor useful, so the known-working request is kept.
 - **Limitations.**
   - TimeAPI.io publishes no SLA, rate limits, commercial terms or freshness guarantee.
   - A production deployment needs a contracted provider behind the same `IExternalTimeSource` port.
@@ -203,12 +213,28 @@ Short records of the significant decisions. Each entry is approved by the develo
   - React escapes all output (no `dangerouslySetInnerHTML`).
   - Antiforgery covers every unsafe method in the `/api` group.
 
+## D13. M4 "Production Excellence": why it exists
+
+- **Context.** The data will feed salary calculations. M0–M3 are correct under normal use; M4 makes the product correct under realistic failures (retries and lost responses, concurrent devices, an unreliable provider, operator blind spots) and deliverable to a reviewer with one command.
+- **Scope.** Grouped M4A (core correctness, mandatory), M4B (Docker reviewer stack, mandatory), M4C (metrics, E2E, load; bounded) and M4D (admin summary, documentation; bounded), with a review checkpoint after each group. No new infrastructure, and no business scope beyond a read-only summary.
+- **Plan.** `.claude/plans/m4-production-excellence.md` (Revision 2 is authoritative; Revision 1 is kept as an appendix).
+
+## D14. Tenant-safe audit references
+
+- **Context.** `Employees.CreatedByEmployeeId` and `DeactivatedByEmployeeId` had no foreign key, so they could reference a non-existent employee or another tenant's employee.
+- **Decision.** Two self-referencing composite FKs onto `AK_Employees_CompanyId_Id`: `FK_Employees_CreatedBy_SameCompany (CompanyId, CreatedByEmployeeId)` and `FK_Employees_DeactivatedBy_SameCompany (CompanyId, DeactivatedByEmployeeId)`, both `NO ACTION`. NULL values (seeded administrators) are not checked, by SQL Server's FK semantics.
+- **Also.** Employee-scoped queries that filtered by `EmployeeId` only now also filter by `CompanyId` (defense in depth; the employee ID was already resolved from the membership).
+- **Migration.** `AuditForeignKeys` adds both FKs `WITH CHECK`. Existing development and seed data satisfy them. Before applying it to any other database, check: `SELECT e.Id FROM Employees e LEFT JOIN Employees c ON c.CompanyId = e.CompanyId AND c.Id = e.CreatedByEmployeeId WHERE e.CreatedByEmployeeId IS NOT NULL AND c.Id IS NULL` (and the same for `DeactivatedByEmployeeId`) returns no rows.
+- **Tests.** Raw SQL in `DatabaseConstraintTests`: cross-company creator, non-existent creator, cross-company deactivator, deleting a referenced creator (all 547), and NULL accepted.
+
 ## Edge cases (behaviour by design)
 
 | Case | Behaviour |
 |---|---|
-| Double click / two tabs / two devices | State-based: one wins; the other gets 409, and the UI re-reads the status (D1) |
-| Lost response | The UI reports an unknown outcome and re-reads the status; it never retries |
+| Double click / two tabs / two devices | Each press is a new key; state invariants let one win, the other gets 409, and the UI re-reads the status (D1) |
+| Lost response | The UI keeps the operation's key, looks it up read-only, and offers an explicit same-key retry if it is not confirmed; it never retries automatically (D1) |
+| Retry with the same `Idempotency-Key` | Replay of the committed request with `Idempotent-Replayed: true`; no write, no provider call, also while the provider is down |
+| Same key for another operation or shift | 422 `attendance.idempotency_key_reused`; nothing written |
 | Delayed Clock Out retry for an old shift | 409 `attendance.shift_already_closed`; a later shift is never affected (explicit shift ID) |
 | Provider timeout, outage, 5xx/429, invalid or cached response | 503 with `Retry-After`, nothing persisted, bounded at about 5 s in total |
 | Provider instant earlier than the last clock-out or than the clock-in | 503 `time.inconsistent`; nothing persisted or adjusted |
@@ -222,7 +248,8 @@ Short records of the significant decisions. Each entry is approved by the develo
 
 ## Known limitations
 
-- **No request idempotency.** A delayed Clock In replay arriving after the user has clocked out opens a new shift (D1; `Idempotency-Key` is P1).
+- **Idempotency covers committed successes only.** A much later duplicate of a request that was *rejected* executes as a new intent, still subject to every state invariant (D1).
+- **Logout is per browser.** A copied cookie stays valid until expiry; only deactivation revokes all copies immediately (D3).
 - **No correction workflow.** A forgotten clock-out stays open and blocks deactivation; there is no audited way to fix it yet (D2).
 - **Deadlocks** are not proven impossible; a victim gets 409 and is not retried (D2). No test forces SQL error 1205.
 - **TimeAPI.io** has no SLA and no published rate limits; it is suitable for this assessment, not for production (D5).

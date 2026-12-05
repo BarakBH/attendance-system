@@ -16,6 +16,8 @@ public sealed class AttendanceDbContext(DbContextOptions<AttendanceDbContext> op
 
     public DbSet<WorkShift> WorkShifts => Set<WorkShift>();
 
+    internal DbSet<AttendanceRequest> AttendanceRequests => Set<AttendanceRequest>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);

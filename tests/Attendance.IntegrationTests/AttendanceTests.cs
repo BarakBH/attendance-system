@@ -177,6 +177,7 @@ public sealed class AttendanceTests(ApiFactory factory) : ApiTestBase(factory)
         }
 
         Assert.Single(await ShiftsOfAsync(employee.Id));
+        Assert.Single(await LedgerOfAsync(employee.Id)); // different keys: only the committed request is recorded
         DisposeAll(responses);
     }
 
@@ -203,6 +204,7 @@ public sealed class AttendanceTests(ApiFactory factory) : ApiTestBase(factory)
         var persisted = Assert.Single(await ShiftsOfAsync(employee.Id));
         var winnerBody = await JsonAsync(winner);
         Assert.Equal(winnerBody.GetProperty("clockOutUtc").GetDateTime().ToUniversalTime(), persisted.ClockOutUtc);
+        Assert.Equal(2, (await LedgerOfAsync(employee.Id)).Count); // one Clock In + the one committed Clock Out
         DisposeAll(responses);
     }
 

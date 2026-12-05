@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS attendance system. Companies manage their employees, and employees clock in and out. The first customer is in Zurich. The data will feed payroll later, but payroll calculation is out of scope.
 
-The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglobe.md`. Revision 2 is authoritative. Decisions are recorded in `DECISIONS.md`.
+The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglobe.md`. Revision 2 is authoritative. The M4 addendum is `.claude/plans/m4-production-excellence.md` (Revision 2 authoritative). Decisions are recorded in `DECISIONS.md`.
 
 ## Architecture boundaries
 
@@ -15,10 +15,10 @@ The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglo
 
 ## Non-negotiable invariants
 
-1. **Clock In and Clock Out timestamps come only from the external time API** (TimeAPI.io v1, Europe/Zurich). Never use the browser clock, `DateTime.UtcNow`, `TimeProvider.System`, the database clock or a cached value as an attendance timestamp, not even as a fallback. If the provider fails, return 503 and persist nothing.
+1. **Clock In and Clock Out timestamps come only from the external time API** (TimeAPI.io v1, Europe/Zurich). Never use the browser clock, `DateTime.UtcNow`, `TimeProvider.System`, the database clock or a cached value as an attendance timestamp, not even as a fallback. If the provider fails, return 503 and persist nothing. `BannedApiAnalyzers` (`src/BannedSymbols.txt`) enforces the clock ban in Domain and Application at compile time.
 2. Get a fresh timestamp for each new mutation. Fetch it **before** opening the transaction. Never hold a transaction open across an HTTP call.
 3. Lock the employee row first (`UPDLOCK, ROWLOCK`) in every attendance or deactivation transaction, and re-check all invariants inside that transaction.
-4. At most one open shift per employee (filtered unique index). Clock Out targets an explicit shift ID. A closed shift is never modified, and `ClockOut >= ClockIn`.
+4. At most one open shift per employee (filtered unique index). Clock Out targets an explicit shift ID. A closed shift is never modified, and `ClockOut >= ClockIn`. Clock In and Clock Out require an `Idempotency-Key`; the `AttendanceRequests` ledger row is written in the same locked transaction as the shift, only for committed successes, and a replay never writes or calls the provider (D1).
 5. The tenant (company) comes from the authenticated user's database membership, never from client input. A cross-tenant access attempt returns 404.
 6. Inactive employees cannot log in, cannot use old cookies, and cannot change attendance. Deactivation is blocked while the employee has an open shift. Nothing is hard-deleted.
 7. Store instants as UTC (`datetime2`, read back as `DateTimeKind.Utc`). Serialize them with `Z`. Display them in Europe/Zurich with the offset. Compute durations from UTC instants.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ApiError, getProfile, login, logout, setUnauthorizedHandler, type Profile } from './api'
 import { Alert, Spinner } from './components'
 import { fullName } from './format'
+import { clearPendingOperation } from './pendingOperation'
 import { AttendancePage } from './pages/AttendancePage'
 import { CompanyAttendancePage } from './pages/CompanyAttendancePage'
 import { EmployeesPage } from './pages/EmployeesPage'
@@ -63,11 +64,33 @@ function Shell({ profile, onSignedOut }: { profile: Profile; onSignedOut: () => 
 
   const effectiveView: View = !isAdmin && adminViews.includes(view) ? 'attendance' : view
 
+  // Set when the server did not confirm the sign-out: the session may still be active on this device.
+  const [unconfirmed, setUnconfirmed] = useState<'still-active' | 'unreachable' | null>(null)
+
   const signOut = useCallback(async () => {
     setSigningOut(true)
-    await logout().catch(() => undefined)
-    window.location.hash = ''
-    onSignedOut()
+    let signedOut = false
+    try {
+      await logout()
+      signedOut = true
+    } catch {
+      // The outcome is unknown (the cookie deletion may or may not have reached this browser): ask the server.
+      try {
+        await getProfile()
+        setUnconfirmed('still-active')
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) signedOut = true
+        else setUnconfirmed('unreachable')
+      }
+    } finally {
+      setSigningOut(false)
+    }
+
+    if (signedOut) {
+      clearPendingOperation()
+      window.location.hash = ''
+      onSignedOut()
+    }
   }, [onSignedOut])
 
   const navItems: { view: View; label: string }[] = [
@@ -112,9 +135,30 @@ function Shell({ profile, onSignedOut }: { profile: Profile; onSignedOut: () => 
         </div>
       </header>
       <main className="page">
-        {effectiveView === 'attendance' && <AttendancePage />}
-        {effectiveView === 'employees' && <EmployeesPage currentEmployeeId={profile.employeeId} />}
-        {effectiveView === 'company-attendance' && <CompanyAttendancePage />}
+        {unconfirmed ? (
+          <section className="card session-panel" role="alertdialog" aria-labelledby="session-panel-title">
+            <h2 id="session-panel-title">Sign-out could not be confirmed</h2>
+            <p>
+              {unconfirmed === 'still-active'
+                ? 'Your session is still active on this device. Anyone using this browser can continue as you.'
+                : 'The server could not be reached, so your session may still be active on this device.'}
+            </p>
+            <div className="status-actions">
+              <button type="button" disabled={signingOut} onClick={signOut}>
+                {signingOut ? 'Signing out…' : 'Try sign-out again'}
+              </button>
+              <button type="button" className="secondary" disabled={signingOut} onClick={() => setUnconfirmed(null)}>
+                Continue working
+              </button>
+            </div>
+          </section>
+        ) : (
+          <>
+            {effectiveView === 'attendance' && <AttendancePage profile={profile} />}
+            {effectiveView === 'employees' && <EmployeesPage currentEmployeeId={profile.employeeId} />}
+            {effectiveView === 'company-attendance' && <CompanyAttendancePage />}
+          </>
+        )}
       </main>
       <footer className="footer muted">All times are shown in Europe/Zurich with their UTC offset.</footer>
     </>

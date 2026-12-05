@@ -77,12 +77,13 @@ namespace Attendance.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("CompanyId", "EmployeeId", "Id")
+                        .HasName("AK_WorkShifts_Company_Employee_Id");
+
                     b.HasIndex("EmployeeId")
                         .IsUnique()
                         .HasDatabaseName("UX_WorkShifts_Employee_Open")
                         .HasFilter("[ClockOutUtc] IS NULL");
-
-                    b.HasIndex("CompanyId", "EmployeeId");
 
                     b.HasIndex("CompanyId", "ClockInUtc", "Id")
                         .IsDescending(false, true, true)
@@ -261,6 +262,36 @@ namespace Attendance.Infrastructure.Persistence.Migrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
+            modelBuilder.Entity("Attendance.Infrastructure.Persistence.AttendanceRequest", b =>
+                {
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RequestKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte>("Operation")
+                        .HasColumnType("tinyint");
+
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("CompanyId", "EmployeeId", "RequestKey")
+                        .HasName("PK_AttendanceRequests");
+
+                    b.HasIndex("CompanyId", "EmployeeId", "ShiftId", "Operation")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AttendanceRequests_Shift_Operation");
+
+                    b.ToTable("AttendanceRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AttendanceRequests_Operation", "[Operation] IN (1, 2)");
+                        });
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
                 {
                     b.Property<string>("Id")
@@ -432,6 +463,17 @@ namespace Attendance.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("CompanyId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("FK_Employees_DeactivatedBy_SameCompany");
+                });
+
+            modelBuilder.Entity("Attendance.Infrastructure.Persistence.AttendanceRequest", b =>
+                {
+                    b.HasOne("Attendance.Domain.Attendance.WorkShift", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "EmployeeId", "ShiftId")
+                        .HasPrincipalKey("CompanyId", "EmployeeId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_AttendanceRequests_WorkShifts_Owner");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
