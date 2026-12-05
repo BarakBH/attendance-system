@@ -1,6 +1,9 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <!-- Compile-time guard: no local clock reads in the use cases (src/BannedSymbols.txt). -->
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="..\BannedSymbols.txt" Link="BannedSymbols.txt" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Attendance.Domain\Attendance.Domain.csproj" />

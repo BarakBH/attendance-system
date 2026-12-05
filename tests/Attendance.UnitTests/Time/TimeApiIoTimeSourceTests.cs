@@ -162,6 +162,9 @@ public sealed class TimeApiIoTimeSourceTests
 
         Assert.Equal(TimeErrors.ProviderUnavailable, result.Error);
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"took {stopwatch.Elapsed}");
+        // Pins the documented behaviour (D5): the per-attempt timeout ends when the headers arrive; the body is
+        // buffered after the resilience pipeline, so a stalled body is bounded only by the total timeout and never retried.
+        Assert.Equal(1, harness.Handler.Calls);
     }
 
     [Fact]

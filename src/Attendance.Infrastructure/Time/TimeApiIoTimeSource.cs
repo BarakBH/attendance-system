@@ -46,6 +46,7 @@ internal sealed partial class TimeApiIoTimeSource(
             }
 
             // D4: any Age header (including "Age: 0") means the response came through a cache; reject it.
+            // This detects caches that announce themselves; it cannot prove that an accepted response is uncached.
             if (response.Headers.Contains("Age"))
             {
                 logger.LogWarning("Time provider response rejected: Age header present (served from a cache)");

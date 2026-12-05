@@ -1,0 +1,6 @@
+P:System.DateTime.Now;Attendance timestamps come only from IExternalTimeSource (CLAUDE.md invariant 1). Domain and Application must not read a local clock.
+P:System.DateTime.UtcNow;Attendance timestamps come only from IExternalTimeSource (CLAUDE.md invariant 1). Domain and Application must not read a local clock.
+P:System.DateTime.Today;Attendance timestamps come only from IExternalTimeSource (CLAUDE.md invariant 1). Domain and Application must not read a local clock.
+P:System.DateTimeOffset.Now;Attendance timestamps come only from IExternalTimeSource (CLAUDE.md invariant 1). Domain and Application must not read a local clock.
+P:System.DateTimeOffset.UtcNow;Attendance timestamps come only from IExternalTimeSource (CLAUDE.md invariant 1). Domain and Application must not read a local clock.
+P:System.TimeProvider.System;Attendance timestamps come only from IExternalTimeSource (CLAUDE.md invariant 1). Audit clocks are injected in Infrastructure only.
