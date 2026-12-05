@@ -47,6 +47,8 @@ internal sealed class TimeSourceHarness : IDisposable
 
     public CapturingLoggerProvider Logs { get; } = new();
 
+    public IServiceProvider Services => _provider;
+
     public IExternalTimeSource Source => _provider.GetRequiredService<IExternalTimeSource>();
 
     public static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>

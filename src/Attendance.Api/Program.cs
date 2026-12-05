@@ -52,6 +52,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSingleton<AttendanceMetrics>();
 builder.Services.AddScoped<CurrentEmployeeAccessor>();
 builder.Services.AddScoped<ICurrentEmployeeAccessor>(sp => sp.GetRequiredService<CurrentEmployeeAccessor>());
 

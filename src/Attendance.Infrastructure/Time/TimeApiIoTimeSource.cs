@@ -21,6 +21,7 @@ internal sealed partial class TimeApiIoTimeSource(
     HttpClient httpClient,
     IOptions<TimeProviderOptions> options,
     TimeProvider diagnosticsClock,
+    TimeProviderMetrics metrics,
     ILogger<TimeApiIoTimeSource> logger) : IExternalTimeSource
 {
     public const string SourceName = "timeapi.io";
@@ -42,6 +43,7 @@ internal sealed partial class TimeApiIoTimeSource(
             if (!response.IsSuccessStatusCode)
             {
                 logger.LogWarning("Time provider returned HTTP {StatusCode} after {ElapsedMs} ms", (int)response.StatusCode, stopwatch.ElapsedMilliseconds);
+                metrics.Record(stopwatch.Elapsed, TimeProviderMetrics.Outcome.HttpError);
                 return TimeErrors.ProviderUnavailable;
             }
 
@@ -50,6 +52,7 @@ internal sealed partial class TimeApiIoTimeSource(
             if (response.Headers.Contains("Age"))
             {
                 logger.LogWarning("Time provider response rejected: Age header present (served from a cache)");
+                metrics.Record(stopwatch.Elapsed, TimeProviderMetrics.Outcome.InvalidResponse);
                 return TimeErrors.InvalidProviderResponse;
             }
 
@@ -57,16 +60,19 @@ internal sealed partial class TimeApiIoTimeSource(
             if (!parsed.IsSuccess)
             {
                 logger.LogWarning("Time provider response rejected: {Reason}", parsed.Error.Message);
+                metrics.Record(stopwatch.Elapsed, TimeProviderMetrics.Outcome.InvalidResponse);
                 return TimeErrors.InvalidProviderResponse;
             }
 
             var timestamp = parsed.Value;
             LogSkewIfLarge(timestamp);
+            metrics.Record(stopwatch.Elapsed, TimeProviderMetrics.Outcome.Success);
             logger.LogInformation("Time provider returned {UtcInstant:O} (offset {OffsetSeconds} s) in {ElapsedMs} ms", timestamp.UtcInstant, timestamp.UtcOffsetSeconds, stopwatch.ElapsedMilliseconds);
             return timestamp;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            metrics.Record(stopwatch.Elapsed, TimeProviderMetrics.Outcome.Cancelled);
             throw; // The caller cancelled (e.g. client disconnected); not a provider failure.
         }
         // TimeoutRejectedException (per-attempt timeout after the last retry) derives from neither
@@ -74,11 +80,13 @@ internal sealed partial class TimeApiIoTimeSource(
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or Polly.Timeout.TimeoutRejectedException)
         {
             logger.LogWarning("Time provider timed out after {ElapsedMs} ms", stopwatch.ElapsedMilliseconds);
+            metrics.Record(stopwatch.Elapsed, TimeProviderMetrics.Outcome.Timeout);
             return TimeErrors.ProviderUnavailable;
         }
         catch (HttpRequestException ex)
         {
             logger.LogWarning(ex, "Time provider request failed after {ElapsedMs} ms", stopwatch.ElapsedMilliseconds);
+            metrics.Record(stopwatch.Elapsed, TimeProviderMetrics.Outcome.NetworkError);
             return TimeErrors.ProviderUnavailable;
         }
     }

@@ -1,6 +1,7 @@
 using System.Net;
 using Attendance.Application.Time;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Options;
 using Polly;
@@ -19,6 +20,9 @@ public static class TimeProviderRegistration
             .BindConfiguration(TimeProviderOptions.SectionName)
             .ValidateDataAnnotations()
             .ValidateOnStart();
+
+        services.AddMetrics();
+        services.TryAddSingleton<TimeProviderMetrics>();
 
         var builder = services.AddHttpClient<IExternalTimeSource, TimeApiIoTimeSource>((sp, client) =>
         {

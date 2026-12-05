@@ -36,8 +36,8 @@ internal static class ApiProblems
     public static IResult Validation(string detail) =>
         Problem(StatusCodes.Status400BadRequest, "request.invalid", detail);
 
-    public static IResult IdempotencyKeyInvalid() =>
-        Problem(StatusCodes.Status400BadRequest, "request.idempotency_key_invalid", "Exactly one Idempotency-Key header containing a non-empty UUID is required.");
+    public static readonly DomainError IdempotencyKeyInvalid =
+        new("request.idempotency_key_invalid", "Exactly one Idempotency-Key header containing a non-empty UUID is required.", ErrorKind.Validation);
 
     public static IResult AntiforgeryInvalid() =>
         Problem(StatusCodes.Status400BadRequest, "security.antiforgery_invalid", "The antiforgery token is missing or invalid. Refresh the token and retry.");
