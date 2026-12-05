@@ -55,7 +55,7 @@ internal sealed class EmployeeDirectory(
                 return EmployeeErrors.NotFound;
             }
 
-            var hasOpenShift = await db.WorkShifts.AnyAsync(s => s.EmployeeId == employeeId && s.ClockOutUtc == null, cancellationToken);
+            var hasOpenShift = await db.WorkShifts.AnyAsync(s => s.CompanyId == companyId && s.EmployeeId == employeeId && s.ClockOutUtc == null, cancellationToken);
             var wasActive = employee.IsActive;
             var result = employee.Deactivate(deactivatedByEmployeeId, hasOpenShift, auditClock.GetUtcNow().UtcDateTime);
             if (!result.IsSuccess || !wasActive)
@@ -97,7 +97,7 @@ internal sealed class EmployeeDirectory(
             u.Email!,
             e.Role,
             e.IsActive,
-            db.WorkShifts.Any(s => s.EmployeeId == e.Id && s.ClockOutUtc == null),
+            db.WorkShifts.Any(s => s.CompanyId == e.CompanyId && s.EmployeeId == e.Id && s.ClockOutUtc == null),
             e.CreatedAtUtc,
             e.DeactivatedAtUtc);
 }

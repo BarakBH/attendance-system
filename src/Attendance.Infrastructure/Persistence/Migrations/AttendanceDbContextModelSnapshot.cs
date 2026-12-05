@@ -180,6 +180,10 @@ namespace Attendance.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId")
                         .IsUnique();
 
+                    b.HasIndex("CompanyId", "CreatedByEmployeeId");
+
+                    b.HasIndex("CompanyId", "DeactivatedByEmployeeId");
+
                     b.HasIndex("CompanyId", "LastName", "FirstName");
 
                     b.ToTable("Employees", null, t =>
@@ -414,6 +418,20 @@ namespace Attendance.Infrastructure.Persistence.Migrations
                         .HasForeignKey("Attendance.Domain.Employees.Employee", "UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Attendance.Domain.Employees.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "CreatedByEmployeeId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_Employees_CreatedBy_SameCompany");
+
+                    b.HasOne("Attendance.Domain.Employees.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "DeactivatedByEmployeeId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_Employees_DeactivatedBy_SameCompany");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>

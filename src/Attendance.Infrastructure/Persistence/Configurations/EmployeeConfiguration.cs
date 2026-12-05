@@ -30,6 +30,24 @@ internal sealed class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 
         builder.HasOne<Company>().WithMany().HasForeignKey(e => e.CompanyId).OnDelete(DeleteBehavior.Restrict);
 
+        // Audit references must name an employee of the same company. Composite FKs onto (CompanyId, Id); a NULL
+        // reference (seeded accounts) is not checked. NO ACTION: a referenced employee cannot be deleted.
+        builder.HasOne<Employee>()
+            .WithMany()
+            .HasForeignKey(e => new { e.CompanyId, e.CreatedByEmployeeId })
+            .HasPrincipalKey(e => new { e.CompanyId, e.Id })
+            .HasConstraintName("FK_Employees_CreatedBy_SameCompany")
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<Employee>()
+            .WithMany()
+            .HasForeignKey(e => new { e.CompanyId, e.DeactivatedByEmployeeId })
+            .HasPrincipalKey(e => new { e.CompanyId, e.Id })
+            .HasConstraintName("FK_Employees_DeactivatedBy_SameCompany")
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.Property(e => e.FirstName).HasMaxLength(Employee.MaxNameLength).IsRequired();
         builder.Property(e => e.LastName).HasMaxLength(Employee.MaxNameLength).IsRequired();
         builder.Property(e => e.Role).HasConversion<byte>();
