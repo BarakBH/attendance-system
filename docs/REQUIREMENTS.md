@@ -38,18 +38,19 @@
 | AC8 | Inactive employees cannot log in, use previously issued cookies, or mutate attendance; history is preserved |
 | AC9 | Deactivation with an open shift returns 409; Clock In racing deactivation never leaves an inactive employee with an open shift |
 | AC10 | All state-changing endpoints require authentication (except login) and a valid antiforgery token |
-| AC11 | A clean checkout can be set up and run following README instructions only |
+| AC11 | A clean checkout can be set up and run following README instructions only; with Docker alone via `docker compose up --build` (M4B) |
+| AC12 | An admin can see per-employee totals for a Zurich date range: exact worked time of closed shifts, open shifts counted separately, inactive employees with history included, independent of history pagination, tenant-scoped (M4D, D16) |
 
 ## 4. Scope boundaries
 
 - **In scope (P0):** see plan Revision 2 §R2.4.
-- **Delivered from the optional list:** GitHub Actions CI.
-- **Deferred:** containerised frontend, per-user mutation rate limit, Idempotency-Key, Scalar UI, employee detail page, frontend unit tests and automated browser tests.
-- **Out of scope:** payroll calculation, billing/onboarding, attendance corrections workflow, password reset, breaks, reporting/exports, mobile apps.
+- **Delivered from the optional list:** GitHub Actions CI; in M4 also durable `Idempotency-Key` handling (D1), the one-command Docker stack with the SPA served by the API (D17), metrics, the Playwright browser suite and bounded load verification (D15), and the admin attendance summary (D16).
+- **Deferred:** per-user mutation rate limit, Scalar UI, employee detail page, frontend unit tests, employee self-summary, CSV export.
+- **Out of scope:** payroll calculation (including breaks, overtime and rounding rules), billing/onboarding, attendance corrections workflow (design note D18), password reset, mobile apps.
 
 ## 5. Requirement-to-test traceability
 
-Automated tests: `dotnet test Attendance.slnx` (unit tests and SQL Server integration tests). "Browser" refers to the manual end-to-end verification in Chrome recorded in `docs/AI_COLLABORATION.md`, entry 8.
+Automated tests: `dotnet test Attendance.slnx` (unit tests and SQL Server integration tests). "Browser" refers to the manual end-to-end verification in Chrome recorded in `docs/AI_COLLABORATION.md`, entry 8; since M4C the explicit Playwright suite (`Category=E2E`, CI job `e2e`) automates the main browser flows.
 
 | Criterion | Tests |
 |---|---|
@@ -78,4 +79,5 @@ Automated tests: `dotnet test Attendance.slnx` (unit tests and SQL Server integr
 | Metrics (D15) | `UnitTests/Time/TimeProviderMetricsTests` (success, retried HTTP errors as one measurement, network, invalid payload, cached response, timeout bound, caller cancellation; only the `outcome` tag); `IntegrationTests/AttendanceMetricsTests` (recorded, replayed, rejected with code, invalid key, provider failure, client-cancelled request; allowed tag keys only) |
 | Browser behaviour (D15) | `IntegrationTests/EndToEnd` (explicit, CI job `e2e`): employee flow and history; committed Clock In with a lost response reconciled after a reload (1 POST, 1 provider call, 1 shift); explicit same-key retry of a committed Clock Out (replay header, identical key, unchanged timestamps); sign-out never sent and sign-out processed with the response lost (panel, real cookie and `/api/auth/me` state), then a confirmed sign-out; admin validation, creation, sign-in of the new employee, deactivation ending that session on its next request; tenant isolation in the UI and by direct requests (404); provider failure records nothing |
 | Load and contention (D15) | `IntegrationTests/Load/BoundedLoadTests` (explicit): 0 unexpected errors, exactly one recorded event per contended burst, replays leave timestamps unchanged, SQL invariants; results in `docs/PERFORMANCE.md` |
+| Attendance summary (D16, AC12) | `IntegrationTests/AttendanceSummaryTests`: totals over 26 shifts with a history page of 5 (pagination independence), open shifts counted not timed, inactive employee included, employee filter, overnight shift on its clock-in date only, DST fall-back shift = 3 h, sub-second precision rounded once, tenant isolation (empty result, cross-tenant employee 404), invalid ranges 400, 366-day range accepted, 403/401; UI verified in the README screenshots |
 | Explicit migration target (D10) | Manual: `dotnet ef database update` without `--connection` fails with an explanatory error (AI_COLLABORATION entry 10) |

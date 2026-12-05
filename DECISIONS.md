@@ -244,6 +244,19 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Load verification.** An explicit `Category=Load` test, in process (TestServer, no Kestrel or network) with a fixed 50 ms simulated provider latency; results and limits are in `docs/PERFORMANCE.md`. Not run in CI and not a capacity statement.
 - **Dependencies added (test projects only):** `Microsoft.Extensions.Diagnostics.Testing` (`MetricCollector<T>`) and `Microsoft.Playwright`.
 
+## D16. Administrator attendance summary (M4D)
+
+- **Context.** Administrators need period totals, not only a paginated list. The data will later feed payroll, so the summary must be exact and must not imply a payroll policy.
+- **Endpoint.** `GET /api/attendance/summary?from&to[&employeeId]`, CompanyAdmin only. `from` and `to` are required Zurich dates, 2000-01-01 … 2100-12-31, `to >= from`, at most 366 days (bounds the cost of the aggregate). Invalid input returns 400 `request.invalid`. An `employeeId` from another company returns 404 `employee.not_found`, the same as for an unknown ID.
+- **Semantics.**
+  - A shift belongs to the period of its **Zurich clock-in date**, the same rule as the history filter. Its **full** duration counts on that date. Overnight and DST shifts are not split across days: splitting is a payroll policy decision, not a reporting one.
+  - Worked time is the sum of the exact UTC durations of **closed** shifts. SQL Server computes `SUM(DATEDIFF_BIG(microsecond, ClockInUtc, ClockOutUtc))` as `bigint` (the stored precision is 100 ns; microseconds lose nothing that matters and cannot overflow for any realistic range). The sum is converted to whole seconds **once**, rounding down, per row and for the totals. The total is computed from the exact microsecond sums, not by adding rounded rows.
+  - Open shifts are **counted** separately and contribute no time: their end is unknown, and the server clock must never stand in for it (invariant 1).
+  - Inactive employees with shifts in the period are included and marked. Employees without shifts in the period are omitted.
+- **Implementation.** One parameterised, tenant-scoped aggregate (`Database.SqlQuery` with an explicit `CompanyId` predicate, joined to `Employees` on `(CompanyId, Id)`), served by the existing `IX_WorkShifts_Company_ClockIn` index. It is independent of history pagination, and the browser never sums anything. The UI shows the table above the company history once both dates are set, with hours and minutes (`h:mm`, rounded down) and a total row.
+- **Out of scope.** Payroll rules (breaks, overtime, rounding policies, day splitting), an employee self-summary, CSV export.
+- **Tests.** `IntegrationTests/AttendanceSummaryTests`: 26 shifts with a history page of 5 (pagination independence), open shifts counted but not timed, an inactive employee included, the employee filter, an overnight shift on its clock-in date only, a DST fall-back shift of 3 h, sub-second sums rounded once (3 × 0.4 s = 1 s; 1.2 s + 3599.999999 s = 3601 s), tenant isolation (empty result and 404), range validation, a full 366-day range, and authorization (403 for employees, 401 anonymous).
+
 ## D17. One-command local reviewer deployment (Docker Compose)
 
 - **Context.** A reviewer must be able to run the complete product with only Docker and internet access: no .NET SDK, Node.js, SQL Server tools, user-secrets or provider API key.
@@ -257,6 +270,12 @@ Short records of the significant decisions. Each entry is approved by the develo
   - **Developer workflow:** `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d sqlserver` publishes SQL on `127.0.0.1:14333` for `dotnet run` and Vite hot reload. Removing `container_name` makes Compose recreate an existing dev container once under the project name; the volume and data are kept (verified with identical row counts after a backup).
   - **CI:** the `container-smoke` job runs `docker compose -p ci up -d --build --wait` from a clean checkout and `scripts/container-smoke.sh`. The script checks readiness, the SPA with CSP and cache headers, the 404 problem for unknown API routes, antiforgery-protected demo login, 401 for anonymous access, the non-root process and the unpublished SQL port. It performs no Clock In/Out, so CI never depends on the live provider; the real provider is verified in the manual walkthrough.
 - **Not a production deployment.** Production needs HTTPS/TLS termination, the `Production` environment (no seed, explicit migrations, Secure cookies), a secret store, a least-privilege SQL login instead of `sa`, protected and shared Data Protection keys, and `ForwardedHeaders` behind a proxy.
+
+## D18. Future: append-only attendance corrections (design note, not implemented)
+
+- **Context.** A forgotten clock-out stays open and blocks deactivation (D2), and there is no way to correct a wrong record. Payroll will need one.
+- **Direction.** An append-only `AttendanceCorrections` record per shift (proposed value, reason, requester, approver, state) that never overwrites the provider timestamps. Payroll would read an *effective* view: the provider values, overlaid by approved corrections, with both kept for audit. A corrected value would be marked as such and never presented as provider-sourced.
+- **Why not now.** It requires business decisions that are out of scope: who may request and approve, how missing attendance is treated, how corrections interact with payroll periods that are already closed.
 
 ## Edge cases (behaviour by design)
 
@@ -276,12 +295,14 @@ Short records of the significant decisions. Each entry is approved by the develo
 | Clock In racing deactivation | Serialized by the employee row lock; an inactive employee never ends up with an open shift |
 | Deactivated employee with an open browser session | Rejected on the next request (401); the UI returns to sign-in |
 | Cross-tenant ID guessing | 404, the same response as for a non-existent ID |
+| Summary period with an open shift | Counted under open shifts; not included in worked time (D16) |
+| Summary for an overnight or DST shift | Full exact UTC duration on its Zurich clock-in date; not split (D16) |
 
 ## Known limitations
 
 - **Idempotency covers committed successes only.** A much later duplicate of a request that was *rejected* executes as a new intent, still subject to every state invariant (D1).
 - **Logout is per browser.** A copied cookie stays valid until expiry; only deactivation revokes all copies immediately (D3).
-- **No correction workflow.** A forgotten clock-out stays open and blocks deactivation; there is no audited way to fix it yet (D2).
+- **No correction workflow.** A forgotten clock-out stays open and blocks deactivation; there is no audited way to fix it yet (D2, design note D18).
 - **Deadlocks** are not proven impossible; a victim gets 409 and is not retried (D2). No test forces SQL error 1205.
 - **TimeAPI.io** has no SLA and no published rate limits; it is suitable for this assessment, not for production (D5).
 - **Login timing.** A non-existent email returns faster than a wrong password (no password hash is computed), which allows slow, rate-limited account enumeration.
@@ -289,4 +310,5 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Scale assumptions.** Offset pagination, and the full employee list loaded for the filter drop-down.
 - **The Docker stack is local-only** (D17): Development environment, cookies without `Secure` over HTTP, `sa` login, Data Protection keys unencrypted on a volume. It is a reviewer convenience, not a deployment.
 - **No frontend unit tests.** Browser behaviour is covered by the explicit Playwright smoke suite (D15), which runs in CI but not in the default local `dotnet test` run.
+- **Summary rounding.** Worked time is reported in whole seconds (API) and `h:mm` (UI), both rounded down once from the exact sum. Payroll rules are deliberately absent (D16).
 - **Load evidence is bounded** (D15, `docs/PERFORMANCE.md`): one local machine, in-process host, simulated provider latency.

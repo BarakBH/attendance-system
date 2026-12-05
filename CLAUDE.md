@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS attendance system. Companies manage their employees, and employees clock in and out. The first customer is in Zurich. The data will feed payroll later, but payroll calculation is out of scope.
 
-The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglobe.md`. Revision 2 is authoritative. The M4 addendum is `.claude/plans/m4-production-excellence.md` (Revision 2 authoritative). Decisions are recorded in `DECISIONS.md`.
+The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglobe.md`. Revision 2 is authoritative. The M4 addendum is `.claude/plans/m4-production-excellence.md` (Revision 2 authoritative). Decisions are recorded in `DECISIONS.md` (D1–D18).
 
 ## Architecture boundaries
 
@@ -52,7 +52,7 @@ dotnet ef database update -p src/Attendance.Infrastructure -s src/Attendance.Api
 - The EF design-time factory has no connection string (D10): database-touching EF commands need `--connection`. Build first and never run EF commands with `--no-build` after a failed build (stale binaries).
 - `docker compose down -v` permanently deletes the local database and Data Protection volumes. Never run it against the developer project without explicit approval; verify Docker changes in a separately named Compose project.
 
-CI (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, the Playwright E2E suite and the Docker Compose container smoke test. Metrics (D15) use bounded tags only: never IDs, keys, emails or messages. In the frontend, keep runtime dependencies to `react` and `react-dom`, display the server's Zurich strings as-is, and never retry a mutation (D11).
+CI (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, the Playwright E2E suite and the Docker Compose container smoke test. Metrics (D15) use bounded tags only: never IDs, keys, emails or messages. In the frontend, keep runtime dependencies to `react` and `react-dom`, display the server's Zurich strings as-is, never compute totals in the browser (the summary is aggregated in SQL Server, D16), and never retry a mutation (D11). Payroll rules (breaks, overtime, rounding, day splitting) and attendance corrections are out of scope (D16, D18).
 
 The local connection string lives in user-secrets (`ConnectionStrings:Attendance`) or the `ConnectionStrings__Attendance` environment variable. Never put it in a committed file.
 
