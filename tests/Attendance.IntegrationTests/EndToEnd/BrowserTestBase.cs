@@ -24,10 +24,10 @@ public abstract class BrowserTestBase(BrowserFixture fixture) : IAsyncLifetime
 
     protected FakeExternalTimeSource Time => fixture.Host.Time;
 
-    public ValueTask InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
+        await fixture.EnsureStartedAsync(); // only for tests that actually run (see BrowserFixture)
         Time.Reset();
-        return ValueTask.CompletedTask;
     }
 
     public async ValueTask DisposeAsync()

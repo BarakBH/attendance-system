@@ -49,16 +49,41 @@ public sealed class BrowserApiFactory : ApiFactory
     }
 }
 
-/// <summary>One browser host and one headless Chromium for the whole E2E collection; each test uses a fresh context.</summary>
+/// <summary>
+/// One browser host and one headless Chromium for the whole E2E collection; each test uses a fresh context.
+/// Started lazily by the first test that actually runs: xUnit creates collection fixtures even when every test in the
+/// collection is explicit and therefore not run, and the default test run must not start SQL Server or Chromium.
+/// </summary>
 public sealed class BrowserFixture : IAsyncLifetime
 {
+    private readonly SemaphoreSlim _startLock = new(1, 1);
     private IPlaywright? _playwright;
+    private bool _started;
 
     public BrowserApiFactory Host { get; } = new();
 
     public IBrowser Browser { get; private set; } = null!;
 
-    public async ValueTask InitializeAsync()
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async Task EnsureStartedAsync()
+    {
+        await _startLock.WaitAsync();
+        try
+        {
+            if (!_started)
+            {
+                await StartAsync();
+                _started = true;
+            }
+        }
+        finally
+        {
+            _startLock.Release();
+        }
+    }
+
+    private async Task StartAsync()
     {
         // Installs Chromium on first use (no-op when present; CI installs it with system dependencies beforehand).
         var exitCode = Microsoft.Playwright.Program.Main(["install", "chromium"]);
@@ -81,6 +106,7 @@ public sealed class BrowserFixture : IAsyncLifetime
 
         _playwright?.Dispose();
         await Host.DisposeAsync();
+        _startLock.Dispose();
     }
 
     /// <summary>The compiled SPA (<c>npm run build</c>); the suite fails fast with instructions if it is missing.</summary>
