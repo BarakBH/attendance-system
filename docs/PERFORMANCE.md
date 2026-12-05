@@ -1,7 +1,9 @@
 # Bounded load verification (M4C)
 
-This is evidence that the attendance transactions stay correct and stable under concurrent load, and that
-same-employee contention does not slow down unrelated employees. **It is not a statement of production capacity.**
+This is evidence that the attendance transactions stay correct and stable under the tested concurrent load. Under
+this workload, no measurable degradation of unrelated employees' throughput was observed while one employee was under
+heavy same-employee contention; that is an observation on one local machine, not a general guarantee. **It is not a
+statement of production capacity.**
 See DECISIONS D15.
 
 ## Reproduce

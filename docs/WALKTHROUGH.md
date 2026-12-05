@@ -8,7 +8,7 @@ A longer, hands-on walkthrough for reviewers who want to exercise the system the
 docker compose up --build            # wait until "app" is healthy, then open http://localhost:8080
 ```
 
-- Use a database without earlier demo shifts so that the summary is easy to read. A separately named project starts empty: `docker compose -p demo up --build` (its volumes are separate; remove them afterwards with `docker compose -p demo down -v`).
+- If a reviewer stack is already running on port 8080, use it; do not start a second project on the same port. For empty demo data, start a separately named project on another port as described in [DEMO.md](DEMO.md#preparation-not-recorded).
 - Open two browser profiles, or one normal and one private window, so that two users can be signed in at the same time.
 - Keep the browser developer tools open on the Network tab for steps 4 and 5.
 
@@ -61,4 +61,4 @@ docker compose up --build            # wait until "app" is healthy, then open ht
 
 ## Cleanup
 
-`docker compose down` keeps the data. `docker compose -p demo down -v` deletes the volumes of the separate demo project only.
+`docker compose down` keeps the data. If you used the separate `demo` project, `docker compose -p demo down -v` deletes only its volumes.

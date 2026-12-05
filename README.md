@@ -231,7 +231,7 @@ sequenceDiagram
 - No employee data is sent to the provider. TimeAPI.io has no SLA and gives no verifiable freshness guarantee; see the limitations below.
 - **Display:** the API returns each instant as UTC (`...Z`) and as Zurich time with its offset. The UI only re-arranges the components of the Zurich string (`05.12.2026 08:10:03 UTC+01:00`); the browser time zone is never used and marks overnight shifts "+1 day". Durations are computed from the UTC instants, so DST transitions are exact.
 
-**Attendance summary (D16).** `GET /api/attendance/summary?from&to[&employeeId]` (administrators, at most 366 days) aggregates in SQL Server over every shift whose Zurich clock-in date falls in the range, independent of history pagination. Worked time is the exact UTC sum of closed shifts (`DATEDIFF_BIG` in microseconds), rounded down to seconds once. Open shifts are counted but not timed, and inactive employees with history are included. Overnight and DST shifts count in full on their clock-in date; splitting them would be a payroll policy, which is out of scope.
+**Attendance summary (D16).** `GET /api/attendance/summary?from&to[&employeeId]` (administrators, at most 366 days) aggregates in SQL Server over every shift whose Zurich clock-in date falls in the range, independent of history pagination. Worked time is the exact UTC sum of closed shifts in 100 ns ticks, rounded down to seconds once. Open shifts are counted but not timed, and inactive employees with history are included. Overnight and DST shifts count in full on their clock-in date; splitting them would be a payroll policy, which is out of scope.
 
 ## Testing and performance verification
 
