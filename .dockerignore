@@ -1,0 +1,26 @@
+# Keep the build context small and free of secrets, local state and build output.
+**/bin
+**/obj
+**/node_modules
+**/TestResults
+**/*.user
+**/secrets.json
+**/appsettings.*.local.json
+**/*.pfx
+**/*.pem
+frontend/dist
+frontend/.vite
+.env
+.env.*
+.git
+.github
+.claude
+.vs
+.vscode
+.idea
+docs
+tests
+*.md
+docker-compose*.yml
+Dockerfile
+.dockerignore

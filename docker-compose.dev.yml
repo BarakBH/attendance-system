@@ -1,0 +1,7 @@
+# Developer override: publishes SQL Server on the loopback interface for `dotnet run` and the Vite dev server.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d sqlserver
+# The reviewer stack (`docker compose up --build`) does not load this file, so its database stays internal.
+services:
+  sqlserver:
+    ports:
+      - "127.0.0.1:14333:1433"

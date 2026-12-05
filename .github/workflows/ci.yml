@@ -62,3 +62,26 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  container-smoke:
+    name: Docker Compose stack smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      # Exactly the reviewer command (plus --wait), from a clean checkout without .env. No Clock In/Out is performed,
+      # so the run never depends on the live time provider.
+      - name: Build and start the stack
+        run: docker compose -p ci up -d --build --wait --wait-timeout 300
+
+      - name: Smoke test
+        run: bash scripts/container-smoke.sh ci http://localhost:8080
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -p ci logs --no-color
+
+      - name: Tear down (CI volumes only)
+        if: always()
+        run: docker compose -p ci down -v
