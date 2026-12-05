@@ -102,6 +102,37 @@ public sealed class AttendanceSummaryTests(ApiFactory factory) : ApiTestBase(fac
     }
 
     [Fact]
+    public async Task Durations_are_exact_to_the_100_ns_tick_not_counted_as_microsecond_boundaries()
+    {
+        var companyId = await Factory.CreateCompanyAsync();
+        var (admin, _) = await SignInNewAsync(companyId, EmployeeRole.CompanyAdmin);
+        var (employee, _) = await SignInNewAsync(companyId);
+        var almostOneSecond = TimeSpan.FromTicks(TimeSpan.TicksPerSecond - 1); // 0.9999999 s
+
+        // 08:00:00.0000001 → 08:00:01.0000000 is 0.9999999 s: 0 whole seconds (microsecond boundaries would count 1 s).
+        var start = Utc(2026, 5, 11, 8, 0).AddTicks(1);
+        await RecordShiftAsync(employee, start, start + almostOneSecond);
+        AssertTotals(await SummaryAsync(admin, "2026-05-11", "2026-05-11"), employeeCount: 1, closed: 1, open: 0, worked: 0);
+
+        // Ten such shifts: 9.999999 s in total, rounded down once to 9 s (boundary counting would give 10 s).
+        for (var i = 0; i < 10; i++)
+        {
+            var s = Utc(2026, 5, 12, 7, 0).AddMinutes(i).AddTicks(1);
+            await RecordShiftAsync(employee, s, s + almostOneSecond);
+        }
+
+        AssertTotals(await SummaryAsync(admin, "2026-05-12", "2026-05-12"), employeeCount: 1, closed: 10, open: 0, worked: 9);
+
+        // The same 0.9999999 s across UTC midnight (Zurich date 14 May): exercises the day part of the calculation.
+        var beforeMidnight = new DateTime(2026, 5, 13, 23, 59, 59, DateTimeKind.Utc).AddTicks(1);
+        await RecordShiftAsync(employee, beforeMidnight, beforeMidnight + almostOneSecond);
+        AssertTotals(await SummaryAsync(admin, "2026-05-14", "2026-05-14"), employeeCount: 1, closed: 1, open: 0, worked: 0);
+
+        // All twelve: 11.9999988 s → 11 s (boundary counting would give 12 s).
+        AssertTotals(await SummaryAsync(admin, "2026-05-11", "2026-05-14"), employeeCount: 1, closed: 12, open: 0, worked: 11);
+    }
+
+    [Fact]
     public async Task Summary_is_tenant_scoped_and_other_companies_employees_are_not_found()
     {
         var companyA = await Factory.CreateCompanyAsync();
