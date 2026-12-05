@@ -74,6 +74,7 @@ Short records of the significant decisions. Each entry is approved by the develo
     - `Security:AllowInsecureDevelopmentCookies=true` (set only in `appsettings.Development.json`) switches both cookies to `SameAsRequest`.
     - The API **refuses to start** if the flag is set in any other environment.
     - The integration tests run in the `Testing` environment over HTTPS, so they exercise the production policy (`Secure=Always`).
+    - **Docker reviewer stack (M4B, D17):** the container also runs in `Development` over plain HTTP on `127.0.0.1:8080`, so the same relaxation applies. Verified in the container: both cookies are `HttpOnly; SameSite=Strict` but **not `Secure`**. That is acceptable only because the stack is loopback-bound and local; production requires HTTPS and a non-Development environment, where the API refuses the flag. Data Protection keys are persisted in the `attendance-dpkeys` volume (unencrypted at rest, as the startup warning states), so sign-ins survive container re-creation.
   - References: `src/Attendance.Api/Program.cs`, `Security/CurrentEmployeeMiddleware.cs`, `Security/AntiforgeryValidationFilter.cs`. Tests: `tests/Attendance.IntegrationTests/AuthenticationTests.cs`.
 - **Addendum (M4): logout versus deactivation.**
   - Logout deletes the cookie in **this browser**. There is no server-side session store, so a copy of the cookie taken earlier stays valid until its 8-hour expiry. No centralized revocation of ordinary logouts is claimed.
@@ -175,9 +176,14 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Production.** Generate an idempotent script with `dotnet ef migrations script --idempotent`, review it, and apply it.
 - **Local configuration.**
   - No credential-bearing connection string is committed. The API reads `ConnectionStrings:Attendance` from user-secrets or the `ConnectionStrings__Attendance` environment variable.
-  - The Compose SA password comes from a git-ignored `.env`, with a labelled placeholder in `.env.example`.
-  - SQL Server is published on `127.0.0.1` only.
+  - The Compose SA password defaults to the labelled local-only demo value `LocalDemoOnly_Passw0rd!` and can be overridden in a git-ignored `.env` (M4B, D17). SQL Server applies it only when the data volume is first created.
+  - SQL Server is not published in the reviewer stack. The developer override (`docker-compose.dev.yml`) publishes it on `127.0.0.1:14333` only.
   - The demo-account password is intentionally public. It applies only to the Development seed.
+- **Design-time targeting (corrected in M4B).**
+  - **Finding:** the EF design-time factory used an implicit fallback connection string (`Server=localhost;…;Integrated Security=true`). During M4A `dotnet ef database update` therefore ignored user-secrets and created an empty `Attendance_DesignTime` database on an unrelated local SQL Server instance.
+  - **Decision:** the factory has **no connection string**. A connection interceptor turns any attempt to open a connection without one into an explanatory error. Commands that never connect keep working: `migrations add`, `migrations script [--idempotent]`, `migrations has-pending-model-changes` and `migrations remove --force`. Commands that touch a database (`database update`, `database drop`, `migrations remove` without `--force`) require `--connection "<target>"`. `migrations list` still lists migrations but cannot show their applied status.
+  - **Supported paths:** in Development, starting the API applies migrations; everywhere else, apply a reviewed idempotent script, or run `database update --connection` against an explicitly named target.
+  - **Verified:** without `--connection`, `database update` fails with the new message (exit 1). With `--connection`, it applied all migrations to a disposable SQL Server container that was then removed. Scaffolding and script generation still work.
 
 ## D11. Frontend: plain React, server-formatted Zurich time, reconcile instead of retry
 
@@ -227,6 +233,20 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Migration.** `AuditForeignKeys` adds both FKs `WITH CHECK`. Existing development and seed data satisfy them. Before applying it to any other database, check: `SELECT e.Id FROM Employees e LEFT JOIN Employees c ON c.CompanyId = e.CompanyId AND c.Id = e.CreatedByEmployeeId WHERE e.CreatedByEmployeeId IS NOT NULL AND c.Id IS NULL` (and the same for `DeactivatedByEmployeeId`) returns no rows.
 - **Tests.** Raw SQL in `DatabaseConstraintTests`: cross-company creator, non-existent creator, cross-company deactivator, deleting a referenced creator (all 547), and NULL accepted.
 
+## D17. One-command local reviewer deployment (Docker Compose)
+
+- **Context.** A reviewer must be able to run the complete product with only Docker and internet access: no .NET SDK, Node.js, SQL Server tools, user-secrets or provider API key.
+- **Decision.** `docker compose up --build`, then `http://localhost:8080`.
+  - **Image** (`Dockerfile`, multi-stage): `node:22-alpine` builds the SPA from the lockfile; `sdk:10.0` (10.0.404, satisfies `global.json`) restores and publishes the API with the same build rules (warnings as errors, central packages, banned-API analyzer); the runtime is `aspnet:10.0` (Ubuntu 24.04, tzdata present) running as the non-root `app` user (uid 1654) on port 8080, with the SPA in `wwwroot`. `.dockerignore` excludes `.env*`, `.git`, `.claude`, docs, tests and build output. No secret is baked into any layer; the connection string is supplied at runtime.
+  - **Same-origin hosting:** `UseDefaultFiles` + `UseStaticFiles` before authentication. `index.html` is `no-cache`; hashed `/assets/*` are `public, max-age=31536000, immutable`. **No SPA fallback**: the SPA uses hash navigation, so unknown paths, including `/api/...`, stay 404 ProblemDetails. Without a `wwwroot` (local development) nothing changes.
+  - **CSP** on every non-API response: `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. The SPA has no inline scripts or styles; verified in Chrome with no console violations.
+  - **Compose:** `sqlserver` has no published ports (internal network only), a `sqlcmd` health check and the existing volume key `attendance-sqldata`; `app` waits for `service_healthy`, has its own readiness health check (bash `/dev/tcp`, since the runtime image has no curl), is published on `127.0.0.1:8080` only, persists Data Protection keys in `attendance-dpkeys`, and restarts `unless-stopped`.
+  - **Environment:** the existing `Development` environment, not a new one. Every relaxation (automatic migrations, demo seed, cookies over HTTP, OpenAPI) is already guarded by `IsDevelopment()`; a new environment name would widen those guards.
+  - **Credentials:** `${MSSQL_SA_PASSWORD:-LocalDemoOnly_Passw0rd!}`, labelled local-only and overridable in `.env`. It guards a database that is not reachable from outside the Compose network. An auto-generated credential was rejected (extra init container, no real gain here).
+  - **Developer workflow:** `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d sqlserver` publishes SQL on `127.0.0.1:14333` for `dotnet run` and Vite hot reload. Removing `container_name` makes Compose recreate an existing dev container once under the project name; the volume and data are kept (verified with identical row counts after a backup).
+  - **CI:** the `container-smoke` job runs `docker compose -p ci up -d --build --wait` from a clean checkout and `scripts/container-smoke.sh`. The script checks readiness, the SPA with CSP and cache headers, the 404 problem for unknown API routes, antiforgery-protected demo login, 401 for anonymous access, the non-root process and the unpublished SQL port. It performs no Clock In/Out, so CI never depends on the live provider; the real provider is verified in the manual walkthrough.
+- **Not a production deployment.** Production needs HTTPS/TLS termination, the `Production` environment (no seed, explicit migrations, Secure cookies), a secret store, a least-privilege SQL login instead of `sa`, protected and shared Data Protection keys, and `ForwardedHeaders` behind a proxy.
+
 ## Edge cases (behaviour by design)
 
 | Case | Behaviour |
@@ -256,4 +276,5 @@ Short records of the significant decisions. Each entry is approved by the develo
 - **Login timing.** A non-existent email returns faster than a wrong password (no password hash is computed), which allows slow, rate-limited account enumeration.
 - **Rate limiting** is per client IP and only on login; behind a reverse proxy it needs `ForwardedHeaders`.
 - **Scale assumptions.** Offset pagination, and the full employee list loaded for the filter drop-down.
+- **The Docker stack is local-only** (D17): Development environment, cookies without `Secure` over HTTP, `sa` login, Data Protection keys unencrypted on a volume. It is a reviewer convenience, not a deployment.
 - **No frontend unit tests**, and no automated end-to-end browser tests (the UI was verified manually in a browser).

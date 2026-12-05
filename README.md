@@ -16,7 +16,8 @@ The first customer is in Zurich. The data is designed to feed payroll later; pay
 
 - [Architecture](#architecture)
 - [Prerequisites](#prerequisites)
-- [Quick start](#quick-start-development)
+- [Quick start (Docker)](#quick-start-docker-one-command)
+- [Development (hot reload)](#development-hot-reload)
 - [Demo accounts](#demo-accounts-development-seed-only)
 - [Using the application](#using-the-application)
 - [Database configuration and migrations](#database-configuration-and-migrations)
@@ -49,21 +50,36 @@ Tenant isolation: the company always comes from the signed-in user's database me
 
 ## Prerequisites
 
-- .NET SDK 10.0.300 or later (pinned by `global.json`, latest feature band allowed)
-- Node.js 22+ and npm
-- Docker Desktop (local SQL Server and the integration tests)
-- Internet access to `https://timeapi.io` for clocking in and out (the automated tests do not need it)
+- **Reviewer (Docker quick start):** Docker with Compose v2, and internet access (image downloads, `https://timeapi.io`). Nothing else.
+  - **Host architecture:** x86-64 (amd64). The SQL Server 2022 image is published for amd64 only. On Apple Silicon (arm64) Docker Desktop can run it under Rosetta emulation, which Microsoft does not support and which was not verified here. Verified on Windows 11 with Docker Desktop (amd64 Linux containers, Compose v2.40).
+  - **Resources:** SQL Server needs at least 2 GB of memory for the Docker VM (measured: about 1.2 GB for SQL Server and 125 MB for the app). Plan for about 3 GB of disk for images and volumes, and free loopback port 8080.
+- **Development (hot reload) and tests:** additionally .NET SDK 10.0.300 or later (pinned by `global.json`, latest feature band allowed), Node.js 22+ and npm. Docker is used for the local SQL Server and the integration tests (Testcontainers).
+- The automated tests never call `timeapi.io`; only real Clock In/Out does.
 
-## Quick start (development)
+## Quick start (Docker, one command)
+
+Requires only Docker (Compose v2) and internet access. No .NET SDK, Node.js, SQL Server tools, user-secrets or API key.
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:8080** once the `app` service reports healthy (first run downloads about 2.5 GB of base images; the build itself takes well under a minute afterwards). Sign in with a [demo account](#demo-accounts-development-seed-only).
+
+- **Local use only:** the app runs in the `Development` environment (automatic migrations, demo seed, cookies over plain HTTP) and is bound to `127.0.0.1:8080`. SQL Server is reachable only on the internal Compose network. This is **not a production deployment**; see [Production readiness](#production-readiness) for what production requires.
+- **Credentials:** the SA password defaults to the clearly labelled local-only value `LocalDemoOnly_Passw0rd!`; override it with `MSSQL_SA_PASSWORD` in a git-ignored `.env` (see `.env.example`).
+- **Data:** stored in the `attendance-sqldata` and `attendance-dpkeys` volumes and kept across restarts. `docker compose down` keeps the data; **`docker compose down -v` deletes it permanently**.
+- Clock In/Out calls the real TimeAPI.io. If it is unreachable, nothing is recorded (503).
+
+## Development (hot reload)
 
 ### 1. Start SQL Server
 
-The container listens on `127.0.0.1:14333` only.
+The dev override publishes the database on `127.0.0.1:14333` only.
 
 ```bash
 cp .env.example .env          # optionally replace the placeholder password in .env
-docker compose up -d sqlserver
-docker compose ps             # wait until the status shows "healthy" (about 20-30 s)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait sqlserver
 ```
 
 ### 2. Configure the API connection string
@@ -130,16 +146,18 @@ dotnet tool install --global dotnet-ef        # once
 # Idempotent SQL script for review and deployment
 dotnet ef migrations script --idempotent -p src/Attendance.Infrastructure -s src/Attendance.Api -o migrate.sql
 
-# Or apply directly to a specific database
+# Or apply directly to an explicitly named database (required: there is no default target)
 dotnet ef database update -p src/Attendance.Infrastructure -s src/Attendance.Api --connection "<connection string>"
 
-# Add a migration after a model change
+# Add a migration after a model change; remove the last unapplied one without a database check
 dotnet ef migrations add <Name> -p src/Attendance.Infrastructure -s src/Attendance.Api
+dotnet ef migrations remove --force -p src/Attendance.Infrastructure -s src/Attendance.Api
+dotnet ef migrations has-pending-model-changes -p src/Attendance.Infrastructure -s src/Attendance.Api
 ```
 
-The EF CLI uses a design-time factory without credentials; pass `--connection` whenever a command must reach a real database.
+The EF CLI's design-time factory deliberately has **no connection string** (D10). `migrations add/script/has-pending-model-changes` never connect. `database update`, `database drop` and `migrations remove` (without `--force`) fail with an explanatory error unless `--connection` names the target, so the CLI can never silently reach another local SQL Server. In Development, simply starting the API applies the migrations.
 
-**Reset the local database:** `docker compose down -v` deletes the volume and all local data. The next `docker compose up -d sqlserver` and API start recreate and reseed it.
+**Reset the local database (destructive):** `docker compose down -v` permanently deletes the SQL Server and Data Protection volumes of that Compose project, including all attendance data. The next start recreates and reseeds the database. Without `-v`, `docker compose down` keeps all data.
 
 ## Configuration reference
 
@@ -195,7 +213,9 @@ cd frontend && npm ci && npm run lint && npm run build
 
 The default run never calls the real provider: integration tests replace it with a deterministic fake that lives only in the test project. The integration tests cover concurrency (10 parallel Clock Ins and Clock Outs), tenant isolation, provider failure, duplicate requests and raw-SQL constraint checks. See the traceability table in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests and the frontend lint and build on every push to `main` and on pull requests.
+GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, and a Docker Compose container smoke test (`scripts/container-smoke.sh`: readiness, SPA with CSP and cache headers, 404 problem for unknown API routes, demo login, non-root process, unpublished SQL port; no Clock In/Out, so no live provider dependency) on every push to `main` and on pull requests.
+
+Run the smoke test locally against a separately named project: `docker compose -p smoke up -d --build --wait && bash scripts/container-smoke.sh smoke`, then `docker compose -p smoke down -v` (deletes only that project’s volumes).
 
 ## Production readiness
 
@@ -212,27 +232,31 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the backend build and tests and
 - ProblemDetails with stable codes and no internal details. `Cache-Control: no-store` on API responses, plus `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
 - Structured JSON logs outside Development, without personal data; provider latency and failures are logged.
 - Liveness and readiness health checks; migrations applied explicitly outside Development.
-- CI for the backend tests (with real SQL Server) and the frontend build.
+- Compiled SPA served same-origin by the API with a strict Content-Security-Policy (no inline scripts or styles), immutable caching for hashed assets and no SPA fallback; non-root container image without secrets (D17).
+- CI for the backend tests (with real SQL Server), the frontend build and the container stack.
 
 **Required before production (not implemented)**
 
 - **Time provider:** a contracted provider with an SLA behind the same `IExternalTimeSource` port. TimeAPI.io publishes no SLA, rate limits or freshness guarantee.
-- **Hosting:** TLS termination, a reverse proxy serving the SPA and API on one origin, and `ForwardedHeaders` configuration so rate limiting and HTTPS see the real client.
-- **Data Protection keys** persisted and shared across instances (otherwise cookies and antiforgery tokens break on restart or scale-out).
+- **Hosting:** the Docker stack is local-only (Development environment, plain HTTP, `sa`). Production needs TLS termination, the `Production` environment, and `ForwardedHeaders` configuration so rate limiting and HTTPS see the real client.
+- **Data Protection keys** protected at rest (the local volume stores them unencrypted) and shared across instances (otherwise cookies and antiforgery tokens break on restart or scale-out).
 - **Secrets** in a vault (for example Azure Key Vault); a least-privilege SQL login instead of `sa`.
 - **Observability:** metrics and alerts on provider failures and latency, 5xx rates and lock waits; centralised logs and tracing.
 - **Operations:** backups and restore tests, an audited attendance-correction workflow (an open shift currently blocks deactivation), password reset and an account-recovery flow, and company onboarding.
-- **Robustness:** per-user mutation rate limits, a Content-Security-Policy on the hosted SPA, and data retention and GDPR/nDSG processes.
+- **Robustness:** per-user mutation rate limits, and data retention and GDPR/nDSG processes.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `MSSQL_SA_PASSWORD is not set` from `docker compose` | Create `.env` from `.env.example` |
+| `http://localhost:8080` does not load right after `docker compose up --build` | Wait until `docker compose ps` shows `app` as `healthy` (migrations and seed run on first start); check `docker compose logs app` |
+| `Bind for 127.0.0.1:8080 failed: port is already allocated` | Another process uses port 8080; stop it (the reviewer port is fixed) |
+| `dotnet run` cannot reach SQL Server after using the Docker quick start | The reviewer stack does not publish SQL Server; start it with the dev override: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait sqlserver` |
+| `dotnet ef database update` fails with "no database connection by design" | Intended (D10): pass `--connection "<target>"`, or let the API migrate in Development |
 | `Connection string 'Attendance' is not configured` at API start | Complete [step 2](#2-configure-the-api-connection-string) |
 | API start times out connecting to SQL Server (error 258) | Use `127.0.0.1` in the connection string, not `localhost`; check `docker compose ps` shows `healthy` |
-| Login fails for `sa` after changing the password in `.env` | The existing volume keeps the old password; `docker compose down -v` (deletes local data) |
-| Demo accounts do not exist | The seed runs only in Development and only on an empty database; reset with `docker compose down -v` |
+| Login fails for `sa` after changing the password in `.env` | The existing volume keeps the password it was created with; restore the old value, or reset with `docker compose down -v` (**permanently deletes local data**) |
+| Demo accounts do not exist | The seed runs only in Development and only on an empty database; reset with `docker compose down -v` (**permanently deletes local data**) |
 | Clock In shows "The external Zurich time service is temporarily unavailable" | TimeAPI.io is unreachable or returned an invalid response. Nothing was recorded; retry. Check outbound HTTPS access to `timeapi.io` |
 | `Port 5173 is already in use` / `address already in use :5080` | Stop the other process; the ports are fixed (`strictPort`) |
 | Tests fail with Docker or Testcontainers errors | Start Docker Desktop; the first run pulls the SQL Server image (about 1.5 GB) |

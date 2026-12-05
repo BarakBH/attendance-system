@@ -36,13 +36,21 @@ The approved plan is at `.claude/plans/senior-backend-engineering-serene-snowglo
 dotnet build Attendance.slnx
 dotnet test Attendance.slnx --filter "Category!=LiveProvider"      # needs Docker (Testcontainers)
 dotnet test tests/Attendance.UnitTests --filter "Category=LiveProvider" -- xUnit.Explicit=only   # explicit live smoke test (real TimeAPI.io)
-dotnet ef migrations add <Name> -p src/Attendance.Infrastructure -s src/Attendance.Api
-cd frontend && npm ci && npm run dev                                # http://localhost:5173
+docker compose up --build                                           # reviewer stack: http://localhost:8080 (Development, local only)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait sqlserver   # dev SQL on 127.0.0.1:14333
+dotnet run --project src/Attendance.Api --launch-profile http       # dev API :5080 (migrates + seeds in Development)
+cd frontend && npm ci && npm run dev                                # http://localhost:5173 (Vite proxy, hot reload)
 cd frontend && npm run lint && npm run build                        # frontend checks (also run in CI)
-docker compose up -d sqlserver                                      # needs .env (copy .env.example)
+bash scripts/container-smoke.sh <compose-project>                   # smoke test of a running stack (no provider calls)
+dotnet ef migrations add <Name> -p src/Attendance.Infrastructure -s src/Attendance.Api
+dotnet ef migrations script --idempotent -p src/Attendance.Infrastructure -s src/Attendance.Api -o migrate.sql
+dotnet ef database update -p src/Attendance.Infrastructure -s src/Attendance.Api --connection "<explicit target>"
 ```
 
-CI (`.github/workflows/ci.yml`) runs the backend build and tests and the frontend lint and build. In the frontend, keep runtime dependencies to `react` and `react-dom`, display the server's Zurich strings as-is, and never retry a mutation (D11).
+- The EF design-time factory has no connection string (D10): database-touching EF commands need `--connection`. Build first and never run EF commands with `--no-build` after a failed build (stale binaries).
+- `docker compose down -v` permanently deletes the local database and Data Protection volumes. Never run it against the developer project without explicit approval; verify Docker changes in a separately named Compose project.
+
+CI (`.github/workflows/ci.yml`) runs the backend build and tests, the frontend lint and build, and the Docker Compose container smoke test. In the frontend, keep runtime dependencies to `react` and `react-dom`, display the server's Zurich strings as-is, and never retry a mutation (D11).
 
 The local connection string lives in user-secrets (`ConnectionStrings:Attendance`) or the `ConnectionStrings__Attendance` environment variable. Never put it in a committed file.
 
