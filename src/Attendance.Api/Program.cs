@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Attendance.Api;
 using Attendance.Api.Endpoints;
 using Attendance.Api.Security;
 using Attendance.Application;
@@ -133,6 +134,11 @@ app.Use(async (context, next) =>
         // Responses contain personal and attendance data: never store them in browser or proxy caches.
         headers.CacheControl = "no-store";
     }
+    else
+    {
+        // The hosted SPA (D17) loads only same-origin scripts, styles and API calls; no inline code.
+        headers.ContentSecurityPolicy = StaticHosting.ContentSecurityPolicy;
+    }
 
     await next(context);
 });
@@ -142,6 +148,12 @@ if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+
+// Compiled SPA from wwwroot (container image). Served before authentication, so asset requests cause no membership
+// lookups. No SPA fallback: the SPA uses hash navigation, so unknown paths (including /api/...) stay 404 ProblemDetails.
+// Without a wwwroot (local development with Vite) these middlewares do nothing.
+app.UseDefaultFiles();
+app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = StaticHosting.ApplyCacheHeaders });
 
 app.UseAuthentication();
 app.UseMiddleware<CurrentEmployeeMiddleware>();
