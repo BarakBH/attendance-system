@@ -120,6 +120,9 @@ tbody tr:hover { background: #fafbfd; }
 td.actions { text-align: right; }
 td.break { word-break: break-all; }
 .inactive-row td { color: var(--muted); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tfoot td { font-weight: 600; background: #f8f9fb; border-top: 1px solid var(--border); border-bottom: none; }
+.summary { display: flex; flex-direction: column; gap: 0.6rem; }
 .zoned { white-space: nowrap; }
 .offset { color: var(--muted); font-size: 0.8rem; }
 .overnight { color: var(--amber); font-size: 0.8rem; font-weight: 600; white-space: nowrap; }

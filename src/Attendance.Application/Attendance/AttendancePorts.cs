@@ -71,4 +71,7 @@ public interface IAttendanceQueries
 
     /// <summary>Company-wide history, optionally filtered by an employee that must belong to the company.</summary>
     Task<PagedResult<ShiftDto>> GetCompanyShiftsAsync(Guid companyId, Guid? employeeId, HistoryQuery query, CancellationToken cancellationToken);
+
+    /// <summary>Server-side totals over all matching shifts of the company (D16), independent of history pagination.</summary>
+    Task<AttendanceSummaryDto> GetCompanySummaryAsync(Guid companyId, Guid? employeeId, SummaryQuery query, CancellationToken cancellationToken);
 }

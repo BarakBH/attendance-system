@@ -38,6 +38,13 @@ export function formatDuration(seconds: number | null): string {
   return `${s} s`
 }
 
+/** Worked time as hours and minutes (h:mm), rounded down to the minute; never converted to days. */
+export function formatHoursMinutes(seconds: number): string {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return `${h}:${String(m).padStart(2, '0')}`
+}
+
 /** Number of Zurich calendar days between clock-in and clock-out (for overnight shifts). */
 export function dayDifference(clockInZurich: string, clockOutZurich: string | null): number {
   if (!clockOutZurich) return 0

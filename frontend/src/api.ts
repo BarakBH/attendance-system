@@ -59,6 +59,24 @@ export interface Employee {
   deactivatedAtUtc: string | null
 }
 
+/** Server-side totals for shifts whose clock-in falls in the Zurich date range (D16). */
+export interface EmployeeSummary {
+  employeeId: string
+  employeeName: string
+  isActive: boolean
+  closedShifts: number
+  openShifts: number
+  /** Exact UTC duration of closed shifts, rounded down to whole seconds once by the server. */
+  workedSeconds: number
+}
+
+export interface AttendanceSummary {
+  from: string
+  to: string
+  employees: EmployeeSummary[]
+  totals: { employees: number; closedShifts: number; openShifts: number; workedSeconds: number }
+}
+
 export interface NewEmployee {
   firstName: string
   lastName: string
@@ -245,6 +263,9 @@ export const getMyShifts = (filter: HistoryFilter) =>
 
 export const getCompanyShifts = (filter: HistoryFilter) =>
   request<Page<Shift>>(`/api/attendance/shifts${query({ ...filter })}`)
+
+export const getAttendanceSummary = (filter: { from: string; to: string; employeeId?: string }) =>
+  request<AttendanceSummary>(`/api/attendance/summary${query({ ...filter })}`)
 
 export const getEmployees = (page: number, pageSize: number, includeInactive = true) =>
   request<Page<Employee>>(`/api/employees${query({ page, pageSize, includeInactive })}`)

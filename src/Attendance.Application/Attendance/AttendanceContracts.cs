@@ -107,3 +107,51 @@ public sealed record HistoryQuery(DateOnly? From, DateOnly? To, int Page, int Pa
 
     private static DomainError Invalid(string message) => new("request.invalid", message, ErrorKind.Validation);
 }
+
+/// <summary>
+/// Validated summary range (DECISIONS D16). Both Zurich dates are required and apply to the clock-in instant, exactly
+/// like the history filter. The span is limited to bound the cost of the aggregate.
+/// </summary>
+public sealed record SummaryQuery(DateOnly From, DateOnly To)
+{
+    public const int MaxDays = 366;
+
+    public (DateTime StartUtc, DateTime EndUtcExclusive) UtcBounds() => ZurichTime.DateRangeToUtc(From, To);
+
+    public static Result<SummaryQuery> Create(DateOnly? from, DateOnly? to)
+    {
+        if (from is not { } f || to is not { } t)
+        {
+            return Invalid("Both 'from' and 'to' are required.");
+        }
+
+        if (f < HistoryQuery.MinDate || f > HistoryQuery.MaxDate || t < HistoryQuery.MinDate || t > HistoryQuery.MaxDate)
+        {
+            return Invalid($"Dates must be between {HistoryQuery.MinDate:yyyy-MM-dd} and {HistoryQuery.MaxDate:yyyy-MM-dd}.");
+        }
+
+        if (t < f)
+        {
+            return Invalid("'to' must not precede 'from'.");
+        }
+
+        if (t.DayNumber - f.DayNumber + 1 > MaxDays)
+        {
+            return Invalid($"The range must not exceed {MaxDays} days.");
+        }
+
+        return new SummaryQuery(f, t);
+    }
+
+    private static DomainError Invalid(string message) => new("request.invalid", message, ErrorKind.Validation);
+}
+
+/// <summary>
+/// Per-employee totals for shifts whose clock-in falls in the range. <see cref="WorkedSeconds"/> is the exact sum of
+/// closed-shift durations (UTC), rounded down to whole seconds once. Open shifts are counted, never timed.
+/// </summary>
+public sealed record EmployeeSummaryDto(Guid EmployeeId, string EmployeeName, bool IsActive, int ClosedShifts, int OpenShifts, long WorkedSeconds);
+
+public sealed record SummaryTotalsDto(int Employees, int ClosedShifts, int OpenShifts, long WorkedSeconds);
+
+public sealed record AttendanceSummaryDto(DateOnly From, DateOnly To, IReadOnlyList<EmployeeSummaryDto> Employees, SummaryTotalsDto Totals);

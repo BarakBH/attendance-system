@@ -35,6 +35,10 @@ internal static class AttendanceEndpoints
             .RequireAuthorization(Policies.CompanyAdmin)
             .WithSummary("Company-wide shift history (administrators). Optional employeeId filter; 'from'/'to' are Europe/Zurich dates applied to the clock-in instant.");
 
+        group.MapGet("/summary", GetCompanySummary)
+            .RequireAuthorization(Policies.CompanyAdmin)
+            .WithSummary("Per-employee totals for shifts whose clock-in falls in the Europe/Zurich date range (administrators). 'from' and 'to' are required (at most 366 days); optional employeeId. Worked time is the exact UTC duration of closed shifts, rounded down to seconds once; open shifts are counted separately.");
+
         return api;
     }
 
@@ -140,5 +144,24 @@ internal static class AttendanceEndpoints
         }
 
         return TypedResults.Ok(await queries.GetCompanyShiftsAsync(admin.CompanyId, employeeId, query.Value, cancellationToken));
+    }
+
+    private static async Task<IResult> GetCompanySummary(
+        Guid? employeeId, DateOnly? from, DateOnly? to,
+        ICurrentEmployeeAccessor current, IAttendanceQueries queries, IEmployeeDirectory directory, CancellationToken cancellationToken)
+    {
+        var query = SummaryQuery.Create(from, to);
+        if (!query.IsSuccess)
+        {
+            return query.Error.ToProblem();
+        }
+
+        var admin = current.Required;
+        if (employeeId is { } id && !await directory.ExistsAsync(admin.CompanyId, id, cancellationToken))
+        {
+            return EmployeeErrors.NotFound.ToProblem(); // same response for unknown and other-company employees
+        }
+
+        return TypedResults.Ok(await queries.GetCompanySummaryAsync(admin.CompanyId, employeeId, query.Value, cancellationToken));
     }
 }
